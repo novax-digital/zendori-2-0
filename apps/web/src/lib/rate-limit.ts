@@ -33,7 +33,10 @@ export type RateLimitName =
   | 'notify-test-user'
   | 'mcp-sync-user'
   | 'billing-details-user'
-  | 'billing-setup-user';
+  | 'billing-setup-user'
+  | 'signup-ip'
+  | 'signup-email'
+  | 'signup-complete-ip';
 
 let limiters: Record<RateLimitName, Ratelimit> | null | undefined;
 let warnedMissingEnv = false;
@@ -190,6 +193,26 @@ function getLimiters(): Record<RateLimitName, Ratelimit> | null {
       redis,
       limiter: Ratelimit.slidingWindow(10, '10 m'),
       prefix: 'zendori:rl:billing-setup-user',
+    }),
+    // Self sign-up (Phase 16b): every accepted request sends a mail to an
+    // address the visitor chose — tight per address, so nobody's inbox is
+    // flooded through this form. lib/signup.ts counts in the database as well
+    // (this limiter fails open).
+    'signup-ip': new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(8, '1 h'),
+      prefix: 'zendori:rl:signup-ip',
+    }),
+    'signup-email': new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(3, '1 h'),
+      prefix: 'zendori:rl:signup-email',
+    }),
+    // setting the password behind the link (the link itself cannot be guessed)
+    'signup-complete-ip': new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(30, '1 h'),
+      prefix: 'zendori:rl:signup-complete-ip',
     }),
   };
   return limiters;

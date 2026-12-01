@@ -84,21 +84,38 @@ export default async function AdminPackagePage({
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((list) => ({ id: list.id, name: list.name, isDefault: list.isDefault }));
 
+  // "Für neue Anmeldungen" (0051): shown only when the database knows the
+  // column — the catalog reads a missing column as "not marked", which would
+  // offer a switch that cannot be saved.
+  const { error: signupProbeError } = await admin
+    .from('packages')
+    .select('is_signup_default')
+    .limit(1);
+  const otherSignupDefault = [...catalog.packages.values()].find(
+    (candidate) => candidate.isSignupDefault && candidate.id !== pkg.id
+  );
+  const signupDefault = signupProbeError
+    ? null
+    : { isDefault: pkg.isSignupDefault, otherName: otherSignupDefault?.name ?? null };
+
   return (
     <div className="page">
       <PageHeader
         breadcrumb={[{ label: 'Preise & Pakete', href: '/admin/pricing' }, { label: pkg.name }]}
         title={pkg.name}
         badges={
-          pkg.isActive ? (
-            <Badge tone="success" dot>
-              Aktiv
-            </Badge>
-          ) : (
-            <Badge tone="muted" dot>
-              Inaktiv
-            </Badge>
-          )
+          <>
+            {pkg.isActive ? (
+              <Badge tone="success" dot>
+                Aktiv
+              </Badge>
+            ) : (
+              <Badge tone="muted" dot>
+                Inaktiv
+              </Badge>
+            )}
+            {pkg.isSignupDefault ? <Badge tone="info">Für neue Anmeldungen</Badge> : null}
+          </>
         }
         actions={
           <Menu label={`Aktionen für Paket ${pkg.name}`}>
@@ -131,6 +148,7 @@ export default async function AdminPackagePage({
         key={JSON.stringify([
           pkg.name,
           pkg.isActive,
+          signupDefault,
           pkg.priceTierId,
           pkg.setupFeeEur,
           pkg.baseFeeMonthlyEur,
@@ -141,6 +159,7 @@ export default async function AdminPackagePage({
         id={pkg.id}
         name={pkg.name}
         isActive={pkg.isActive}
+        signupDefault={signupDefault}
         priceTierId={pkg.priceTierId}
         setupFeeEur={pkg.setupFeeEur}
         baseFeeMonthlyEur={pkg.baseFeeMonthlyEur}

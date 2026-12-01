@@ -77,6 +77,8 @@ interface Scenario {
   systemReplyBefore?: boolean;
   /** conversations.is_test does not exist yet (worker ahead of 0050) */
   pre0050?: boolean;
+  /** What org_test_usage (0051) answers; absent = the function does not exist yet. */
+  testUsage?: { in_test_phase: boolean; messages_last_day: number };
 }
 
 interface Recorded {
@@ -217,6 +219,14 @@ function makeFake(scenario: Scenario): { client: SupabaseClient } & Recorded {
   }
 
   const client = {
+    // org_test_usage (0051): the test phase and its daily cap
+    async rpc(name: string) {
+      touched.push(`rpc:${name}`);
+      if (name === 'org_test_usage' && scenario.testUsage) {
+        return { data: [scenario.testUsage], error: null };
+      }
+      return { data: null, error: { code: 'PGRST202' } };
+    },
     from(table: string) {
       touched.push(table);
       return {
@@ -415,6 +425,52 @@ describe('escalation target "ticket" in a test', () => {
     };
     expect(outbound(await run(intake))).toHaveLength(1);
     expect(outbound(await run({ ...intake, systemReplyBefore: true }))).toEqual([]);
+  });
+});
+
+describe('the daily cap of the test phase (0051)', () => {
+  const agent = { mode: 'autopilot', is_active: true } as const;
+
+  it('below the cap the test is answered', async () => {
+    const fake = await run({
+      isTest: true,
+      agent,
+      testUsage: { in_test_phase: true, messages_last_day: 50 },
+    });
+    expect(outbound(fake)).toHaveLength(1);
+  });
+
+  it('above the cap no model is called and the message is closed as skipped', async () => {
+    const fake = await run({
+      isTest: true,
+      agent,
+      testUsage: { in_test_phase: true, messages_last_day: 51 },
+    });
+    expect(classifyMock).not.toHaveBeenCalled();
+    expect(draftMock).not.toHaveBeenCalled();
+    expect(outbound(fake)).toEqual([]);
+    expect(fake.updates).toEqual([
+      { table: 'messages', patch: expect.objectContaining({ processing_state: 'skipped' }) },
+    ]);
+  });
+
+  it('an organization that is live (or was created by the operator) has no cap', async () => {
+    const fake = await run({
+      isTest: true,
+      agent,
+      testUsage: { in_test_phase: false, messages_last_day: 5000 },
+    });
+    expect(outbound(fake)).toHaveLength(1);
+  });
+
+  it('a real conversation is never counted against it', async () => {
+    const fake = await run({
+      isTest: false,
+      agent,
+      testUsage: { in_test_phase: true, messages_last_day: 5000 },
+    });
+    expect(outbound(fake)).toHaveLength(1);
+    expect(fake.touched).not.toContain('rpc:org_test_usage');
   });
 });
 

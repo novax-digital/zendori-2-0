@@ -455,8 +455,33 @@ export async function updatePackage(formData: FormData): Promise<void> {
   );
   if (!channels.success) fail('Ungültige Kanal-Angaben.');
 
+  // The package of new self sign-ups (0051). The editor only shows the switch
+  // when the database knows it, and says so with `signupDefaultKnown` — an
+  // unchecked box sends nothing, so its absence alone would not tell "off"
+  // from "not on the page".
+  const isActive = textField(formData.get('isActive')) === 'on';
+  const signupKnown = formData.get('signupDefaultKnown') === '1';
+  const isSignupDefault = signupKnown && textField(formData.get('isSignupDefault')) === 'on';
+  if (isSignupDefault && !isActive) {
+    fail(
+      'Das Paket für neue Anmeldungen muss aktiv sein. Schalte es aktiv oder nimm die Markierung heraus.'
+    );
+  }
+
   const admin = createSupabaseAdminClient();
   if (!admin) return fail(NO_SERVICE_ROLE);
+
+  // At most one package carries the mark (unique index): take it from the
+  // others first. Should the save below fail, no package is marked — new
+  // sign-ups then start on usage only, which is the safe side.
+  if (isSignupDefault) {
+    const { error: unmarkError } = await admin
+      .from('packages')
+      .update({ is_signup_default: false })
+      .eq('is_signup_default', true)
+      .neq('id', id);
+    if (unmarkError) fail('Paket konnte nicht gespeichert werden.');
+  }
 
   const patch = {
     name,
@@ -465,7 +490,8 @@ export async function updatePackage(formData: FormData): Promise<void> {
     base_fee_monthly_eur: baseFeeMonthlyEur,
     base_fee_yearly_eur: yearlyFromMonthlyEur(baseFeeMonthlyEur, yearlyDiscountPercent),
     channels: channels.data,
-    is_active: textField(formData.get('isActive')) === 'on',
+    is_active: isActive,
+    ...(signupKnown ? { is_signup_default: isSignupDefault } : {}),
     updated_at: new Date().toISOString(),
     updated_by: userId,
   };
@@ -490,7 +516,13 @@ export async function updatePackage(formData: FormData): Promise<void> {
     }
     ({ error } = await admin.from('packages').update(patch).eq('id', id));
   }
-  if (error) fail('Paket konnte nicht gespeichert werden.');
+  if (error) {
+    fail(
+      isSignupDefault
+        ? 'Paket konnte nicht gespeichert werden. Zurzeit ist kein Paket für neue Anmeldungen markiert – bitte erneut speichern.'
+        : 'Paket konnte nicht gespeichert werden.'
+    );
+  }
 
   const synced = await syncPackageCustomers(admin, id, terms);
 

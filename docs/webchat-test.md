@@ -45,7 +45,7 @@ in der Inbox wie jede andere, mit dem Zeichen **„Test“** — man kann dort a
 | Ereignis an ein angebundenes Endsystem | ja | **nie** |
 | HubSpot | je nach Regel | **nie** |
 | Lern-Schleife (Antwort wird Wissen) | ja | **nie** |
-| Verbrauch (KI-Vorgänge) | zählt | zählt genauso |
+| Verbrauch (KI-Vorgänge) | zählt | zählt genauso — außer in der Testphase einer selbst angemeldeten Organisation: dort kostenlos, höchstens 50 Nachrichten in 24 Stunden (docs/signup.md) |
 | Data Actions, lesend | laufen | laufen |
 | Data Actions, schreibend | je nach Einstellung von selbst | **nie von selbst** — sie warten in der Inbox auf „Ausführen“ |
 

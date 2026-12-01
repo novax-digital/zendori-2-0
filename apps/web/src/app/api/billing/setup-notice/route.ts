@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { isAdminRole, type OrgRole } from '@zendori/core';
+import { isAdminRole, loadOrgTestUsage, type OrgRole } from '@zendori/core';
 import { loadBillingAccountState } from '@/lib/billing-account';
 import { stripeRuntime } from '@/lib/stripe';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
@@ -14,6 +14,11 @@ import { getSessionUser } from '@/lib/supabase/session';
 // current Stripe mode AND billing details or payment method are still missing.
 // Both are required with Stripe billing; an organization that is not billed
 // through Stripe is invoiced by hand and gets no banner.
+//
+// No banner either during the test phase of a self-registered organization
+// (0051): nothing is live and nothing is charged yet, so there is nothing to
+// ask for — the channel pages say what is needed at the moment a channel is to
+// go live.
 //
 // The billing tables are service-role only, so the shell cannot read them with
 // the member's own session — this route reads them behind the membership check.
@@ -61,6 +66,7 @@ export async function GET(request: Request): Promise<NextResponse> {
   if (!admin) return answer(null);
   const state = await loadBillingAccountState(admin, membership.org_id, runtime.livemode);
   if (!state.available || state.stripe?.enabled !== true) return answer(null);
+  if ((await loadOrgTestUsage(admin, membership.org_id))?.inTestPhase) return answer(null);
 
   const missing =
     state.details === null ? 'details' : state.stripe.paymentMethodId === null ? 'payment' : null;

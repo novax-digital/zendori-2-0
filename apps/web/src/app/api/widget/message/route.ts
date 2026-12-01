@@ -1,7 +1,12 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import type { SupabaseClient } from '@zendori/core';
-import { isTestConversation } from '@zendori/core';
+import {
+  TEST_CAP_REPLY,
+  isTestConversation,
+  loadOrgTestUsage,
+  testCapReached,
+} from '@zendori/core';
 import { checkRateLimit, clientIp } from '@/lib/rate-limit';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { corsHeaders, preflight } from '@/lib/widget/cors';
@@ -233,6 +238,12 @@ export async function POST(request: Request): Promise<NextResponse> {
     return json({ ok: true, deduped: false }, 200);
   }
 
+  // The test phase of a self-registered organization is free, with a ceiling
+  // (0051): above it the message is kept but not answered by the AI — the chat
+  // says why instead. (The worker checks again; this is the friendly part.)
+  const capReached =
+    test && testCapReached(await loadOrgTestUsage(admin, channel.org_id), false);
+
   // --- message insert, idempotent via external_id (unique per channel)
   const { error: messageError } = await admin.from('messages').insert({
     org_id: channel.org_id,
@@ -243,13 +254,27 @@ export async function POST(request: Request): Promise<NextResponse> {
     content,
     content_type: 'text',
     external_id: `widget-${clientMessageId}`,
-    processing_state: 'pending',
+    processing_state: capReached ? 'skipped' : 'pending',
   });
   if (messageError) {
     if (messageError.code === '23505') {
       return json({ ok: true, deduped: true }, 200);
     }
     return json({ error: 'Nachricht konnte nicht gesendet werden.' }, 500);
+  }
+  if (capReached) {
+    // an outbound row reaches the widget through the 0003 broadcast, like any reply
+    await admin.from('messages').insert({
+      org_id: channel.org_id,
+      conversation_id: targetConversationId,
+      channel_id: channel.id,
+      direction: 'out',
+      sender_type: 'system',
+      content: TEST_CAP_REPLY,
+      content_type: 'text',
+      processing_state: null,
+    });
+    return json({ ok: true, deduped: false }, 200);
   }
 
   // an inbound message re-opens a resolved conversation (best-effort)

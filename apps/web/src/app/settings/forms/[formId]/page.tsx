@@ -7,7 +7,7 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { appUrl } from '@/lib/env';
 import { href } from '@/lib/href';
 import FormBuilder from '@/components/FormBuilder';
-import { canViewArea, isAdminRole, type Channel } from '@zendori/core';
+import { canViewArea, isAdminRole, loadPaymentGate, type Channel } from '@zendori/core';
 import NoAccessPanel from '@/components/NoAccessPanel';
 import DismissibleBanners from '@/components/DismissibleBanners';
 import Badge from '@/components/ui/Badge';
@@ -91,6 +91,8 @@ export default async function FormBuilderPage({
   const isOwner = isAdminRole(role);
   // a builder form is a channel of kind 'form': what it costs while active (0045)
   const feeEur = channelFeeOf(await loadChannelFees(orgId), 'form');
+  // what is missing before a channel of this organization may go live (0051)
+  const paymentGate = await loadPaymentGate(supabase, orgId);
   const builderPath = `/settings/forms/${form.id}`;
   const builderHref = href(builderPath, { org: orgId });
   const deleting = isOwner && query.panel === 'delete';
@@ -120,9 +122,11 @@ export default async function FormBuilderPage({
         <SettingRow
           label="Kanal aktiv"
           help={
-            feeEur > 0
-              ? `Ein inaktives Formular nimmt keine Einsendungen an und kostet nichts. Aktiv kostet es ${formatChannelFee(feeEur)} pro Monat.`
-              : 'Ein inaktives Formular nimmt keine Einsendungen an.'
+            !channel.is_active && paymentGate !== 'ok'
+              ? `Entwurf: Das Formular nimmt noch keine Einsendungen an. Live geht es, sobald ${paymentGate === 'details' ? 'Rechnungsdaten und eine Zahlungsart hinterlegt sind' : 'eine Zahlungsart hinterlegt ist'}.`
+              : feeEur > 0
+                ? `Ein inaktives Formular nimmt keine Einsendungen an und kostet nichts. Aktiv kostet es ${formatChannelFee(feeEur)} pro Monat.`
+                : 'Ein inaktives Formular nimmt keine Einsendungen an.'
           }
         >
           <ActiveToggle
@@ -131,6 +135,7 @@ export default async function FormBuilderPage({
             isActive={channel.is_active}
             returnTo={`${builderPath}?tab=channel`}
             feeEur={feeEur}
+            paymentGate={paymentGate}
           />
         </SettingRow>
       </div>

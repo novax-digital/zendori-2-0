@@ -475,6 +475,29 @@ export async function issueInvoiceForMonth(
     };
   }
 
+  // What the month comes to, before anything else about the customer: a month
+  // with nothing to charge needs no billing details. (Until 0051 a customer
+  // without details was reported as "Rechnungsdaten fehlen" even then — every
+  // sign-up that never went live would sit on the operator's list each month.)
+  const [year, month] = input.period.split('-').map(Number) as [number, number];
+  const catalog = await loadBillingCatalog(admin);
+  const computed = await getOrgInvoice(admin, input.orgId, monthPeriod(year, month), catalog);
+  const invoiceLines = {
+    fixed: computed.recurring.map((line) => ({ label: line.label, amountEur: line.amountEur })),
+    usage: computed.usage.lines.map((line) => ({
+      label: line.label,
+      quantity: formatQuantity(line.quantity, line.unit),
+      amountEur: line.priceEur,
+    })),
+  };
+  if (buildInvoiceAmounts({ ...invoiceLines, taxPercent: 0 }).netCents <= 0) {
+    return {
+      ok: false,
+      reason: 'nothing_to_charge',
+      error: `Für ${invoicePeriodLabel(input.period)} ist nichts zu berechnen.`,
+    };
+  }
+
   const { data: accountData, error: accountError } = await admin
     .from('billing_accounts')
     .select(`${ACCOUNT_COLUMNS}, vat_id_confirmed_value`)
@@ -539,18 +562,7 @@ export async function issueInvoiceForMonth(
     };
   }
 
-  const [year, month] = input.period.split('-').map(Number) as [number, number];
-  const catalog = await loadBillingCatalog(admin);
-  const computed = await getOrgInvoice(admin, input.orgId, monthPeriod(year, month), catalog);
-  const amounts = buildInvoiceAmounts({
-    fixed: computed.recurring.map((line) => ({ label: line.label, amountEur: line.amountEur })),
-    usage: computed.usage.lines.map((line) => ({
-      label: line.label,
-      quantity: formatQuantity(line.quantity, line.unit),
-      amountEur: line.priceEur,
-    })),
-    taxPercent: tax.percent,
-  });
+  const amounts = buildInvoiceAmounts({ ...invoiceLines, taxPercent: tax.percent });
   if (amounts.grossCents <= 0) {
     return {
       ok: false,

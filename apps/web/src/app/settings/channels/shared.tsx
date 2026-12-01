@@ -1,7 +1,14 @@
 // Shared pieces of the two-level channels UI (list + detail, owner 2026-07-24):
 // config extractors per channel flavor, the ActiveToggle/AgentSelect mini-forms
 // (own <form>s — must never nest inside another form) and small option lists.
-import type { AgentKind, AgentMode, Channel } from '@zendori/core';
+import {
+  PAYMENT_GATE_MESSAGES,
+  type AgentKind,
+  type AgentMode,
+  type Channel,
+  type PaymentGate,
+} from '@zendori/core';
+import { href } from '@/lib/href';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { normalizeWidgetTheme, type WidgetTheme } from '@zendori/channels/chat-theme';
 import ActivateWithFee from '@/components/ActivateWithFee';
@@ -291,6 +298,10 @@ const feeFormat = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 
  * Per-channel Aktiv/Inaktiv toggle — one click flips is_active. An inactive
  * channel whose kind costs a monthly fee (`feeEur`, migration 0045) is the
  * exception: the click first says what activating costs (ActivateWithFee).
+ *
+ * A draft that cannot go live yet because billing details or payment method
+ * are missing (`paymentGate`, migration 0051) shows the way there instead of a
+ * switch that would only fail.
  */
 export function ActiveToggle({
   orgId,
@@ -298,6 +309,7 @@ export function ActiveToggle({
   isActive,
   returnTo,
   feeEur = 0,
+  paymentGate,
 }: {
   orgId: string;
   channelId: string;
@@ -306,7 +318,20 @@ export function ActiveToggle({
   returnTo?: string;
   /** What this channel costs per month while it is active; 0 = free. */
   feeEur?: number;
+  /** What is missing before a channel of this organization may go live. */
+  paymentGate?: PaymentGate;
 }) {
+  if (!isActive && paymentGate && paymentGate !== 'ok') {
+    return (
+      <Button
+        href={href('/settings/billing', { org: orgId, tab: 'details' })}
+        size="sm"
+        title={PAYMENT_GATE_MESSAGES[paymentGate]}
+      >
+        {paymentGate === 'details' ? 'Zahlungsdaten hinterlegen' : 'Zahlungsart hinterlegen'}
+      </Button>
+    );
+  }
   return (
     <form action={setChannelActive}>
       <input type="hidden" name="org" value={orgId} />

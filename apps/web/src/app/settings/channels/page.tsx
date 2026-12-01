@@ -16,7 +16,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import type { Channel, ChannelKind } from '@zendori/core';
-import { canEditArea, canViewArea, isAdminRole } from '@zendori/core';
+import { canEditArea, canViewArea, isAdminRole, loadPaymentGate } from '@zendori/core';
 import { formDefinitionSchema } from '@zendori/channels';
 import { requireActiveOrg } from '@/lib/org';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
@@ -140,12 +140,15 @@ export default async function ChannelsPage({
   const canEdit = canEditArea(access, 'channels');
 
   const supabase = await createSupabaseServerClient();
-  const [channels, agentOptions, limits, fees, { data: formData }] = await Promise.all([
+  const [channels, agentOptions, limits, fees, paymentGate, { data: formData }] = await Promise.all([
     listChannels(orgId),
     listAgentOptions(orgId),
     loadChannelLimits(orgId),
     // what an ACTIVE channel of each kind costs this customer per month (0045)
     loadChannelFees(orgId),
+    // what is missing before a channel may go live (0051); 'ok' for an
+    // organization that is not billed through Stripe
+    loadPaymentGate(supabase, orgId),
     // builder forms: their channel row links to the builder (a missing table on
     // a pre-0019 database simply yields no rows)
     supabase.from('forms').select('id, channel_id, public_token, definition').eq('org_id', orgId),
@@ -438,6 +441,30 @@ export default async function ChannelsPage({
           notice={notice}
         />
 
+        {paymentGate !== 'ok' ? (
+          <Callout
+            title="Für Live-Kanäle fehlen noch Zahlungsdaten"
+            action={
+              isOwner ? (
+                <Button
+                  href={href('/settings/billing', { org: orgId, tab: 'details' })}
+                  size="sm"
+                  variant="primary"
+                >
+                  {paymentGate === 'details' ? 'Zahlungsdaten hinterlegen' : 'Zahlungsart hinterlegen'}
+                </Button>
+              ) : undefined
+            }
+          >
+            Neue Kanäle legst du als Entwurf an und probierst sie in Ruhe aus (Chat: Reiter „Test“).
+            Live schalten kannst du sie, sobald{' '}
+            {paymentGate === 'details'
+              ? 'Rechnungsdaten und eine Zahlungsart hinterlegt sind'
+              : 'eine Zahlungsart hinterlegt ist'}
+            .
+          </Callout>
+        ) : null}
+
         {channels.length === 0 ? (
           <EmptyState
             title="Noch keine Kanäle"
@@ -503,6 +530,8 @@ export default async function ChannelsPage({
                           channelId={channel.id}
                           isActive={channel.is_active}
                           feeEur={channelFeeOf(fees, channelKindOf(channel))}
+                          // old test channels reach no customer and are not held back
+                          paymentGate={flavor === 'test' ? 'ok' : paymentGate}
                         />
                       </td>
                       <td className="cell-actions">

@@ -3,6 +3,7 @@ import { signIn } from '../actions';
 import AuthSplit from '@/components/auth/AuthSplit';
 import { AuthPasswordField, AuthSubmit, AuthTextField } from '@/components/auth/AuthFields';
 import Callout from '@/components/ui/Callout';
+import { signupOpen } from '@/lib/legal';
 
 export const metadata = { title: 'Anmelden' };
 
@@ -19,10 +20,17 @@ export default async function LoginPage({
       title="Willkommen zurück."
       subtitle="Melde dich an, um deinen Posteingang, deine Agenten und Kanäle zu verwalten."
       footer={
-        <>
-          Noch kein Zugang?{' '}
-          <a href="https://zendori.ai/demo">Demo-Anruf anfordern</a>
-        </>
+        // the self sign-up (Phase 16b) is offered once it is open (lib/legal.ts);
+        // until then the way in is the demo, as before
+        signupOpen() ? (
+          <>
+            Noch kein Konto? <Link href="/register">Kostenlos registrieren</Link>
+          </>
+        ) : (
+          <>
+            Noch kein Zugang? <a href="https://zendori.ai/demo">Demo-Anruf anfordern</a>
+          </>
+        )
       }
     >
       {error ? <Callout tone="danger">{error}</Callout> : null}

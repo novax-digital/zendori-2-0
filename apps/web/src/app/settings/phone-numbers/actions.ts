@@ -3,7 +3,7 @@
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
-import { phoneNumberTypeSchema } from '@zendori/core';
+import { loadPaymentGate, phoneNumberTypeSchema } from '@zendori/core';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 
 function textField(value: FormDataEntryValue | null): string {
@@ -59,6 +59,21 @@ export async function requestPhoneNumber(formData: FormData): Promise<void> {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) redirect('/login');
+
+  // A number costs money from the day it is switched on. Where the organization
+  // is billed through Stripe (0051: every self-registered one), billing details
+  // and a payment method come first — as for putting a channel live.
+  const gate = await loadPaymentGate(supabase, org);
+  if (gate !== 'ok') {
+    redirect(
+      numbersUrl(org, {
+        panel: 'new',
+        error: `Bevor wir eine Rufnummer für dich bestellen, brauchen wir ${
+          gate === 'details' ? 'deine Rechnungsdaten und eine Zahlungsart' : 'noch eine Zahlungsart'
+        } (Einstellungen → Abrechnung → Rechnungsdaten).`,
+      })
+    );
+  }
 
   const { error } = await supabase.from('phone_numbers').insert({
     org_id: org,

@@ -55,8 +55,10 @@ import type {
 } from '@zendori/core';
 import {
   hubspotRuleApplies,
+  loadOrgTestUsage,
   parseHubspotSyncRules,
   requestConversationTicketsResync,
+  testCapReached,
   type EscalationTarget,
 } from '@zendori/core';
 import { getServiceClient, isMissingColumnError } from '../db.js';
@@ -268,6 +270,19 @@ export async function processMessage(messageId: string): Promise<void> {
   let currentStep: AiRunStep = 'classify';
 
   try {
+    // The test phase of a self-registered organization is free, with a ceiling
+    // (0051: 50 messages from the tab "Test" in 24 hours). The web app answers
+    // a message above it with the limit notice and stores it as skipped; this
+    // is the same rule for a message that reached the table some other way —
+    // before any model is called. Unknown usage (before 0051) = no ceiling.
+    if (isTest && testCapReached(await loadOrgTestUsage(supabase, orgId), true)) {
+      await supabase
+        .from('messages')
+        .update({ processing_state: 'skipped', metadata: updatedMetadata })
+        .eq('id', message.id);
+      return;
+    }
+
     // --- context loads -------------------------------------------------------
     const [orgName, agent, currentContact] = await Promise.all([
       loadOrgName(supabase, orgId),

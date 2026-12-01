@@ -3,9 +3,10 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { publicSupabaseEnv } from './lib/env';
 
-// Public: /login, /register (redirects to /login — self-registration is
-// disabled) and /invite (team invitees open their password-setup link without a
-// session; the page authenticates itself by redeeming the mailed OTP token).
+// Public: /login, /register (self sign-up, Phase 16b — the form and, below it,
+// the page behind the confirmation link) and /invite (team invitees open their
+// password-setup link without a session; the page authenticates itself by
+// redeeming the mailed OTP token).
 // '/passwort-*': forgot password + the reset link target (signed out by definition)
 const PUBLIC_PATHS = ['/login', '/register', '/invite', '/passwort-vergessen', '/passwort-neu'];
 

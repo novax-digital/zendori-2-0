@@ -13,6 +13,7 @@ import { generatePublicToken } from '@/lib/widget/session';
 import { generateIntakeAddress } from '@/lib/email/provisioning';
 import { channelFeeOf, formatChannelFee, loadChannelFees } from '@/lib/channel-fees';
 import { checkChannelQuota } from '@/lib/channel-limits';
+import { loadPaymentGate } from '@zendori/core';
 
 // Form-builder server actions (Phase 10). Content management is member-level
 // (knowledge_bases pattern) — RLS is the authority; deleting and the
@@ -108,6 +109,8 @@ export async function createForm(formData: FormData): Promise<void> {
   // a paid kind starts as a draft: the form can be built in peace, the fee
   // starts when the channel is activated (0045)
   const feeEur = channelFeeOf(await loadChannelFees(org), 'form');
+  // …and every channel is a draft while payment details are missing (0051)
+  const gate = await loadPaymentGate(supabase, org);
 
   const { data: channelRow, error: channelError } = await supabase
     .from('channels')
@@ -115,7 +118,7 @@ export async function createForm(formData: FormData): Promise<void> {
       org_id: org,
       type: 'email',
       name,
-      is_active: feeEur <= 0,
+      is_active: feeEur <= 0 && gate === 'ok',
       config: {
         type: 'email',
         mode: 'inbound',
@@ -153,9 +156,11 @@ export async function createForm(formData: FormData): Promise<void> {
   redirect(
     builderUrl(org, (formRow as { id: string }).id, {
       notice:
-        feeEur > 0
-          ? `Formular als Entwurf angelegt — jetzt Felder und Design anpassen. Aktiv kostet es ${formatChannelFee(feeEur)} pro Monat; es startet erst, wenn du den Kanal aktivierst.`
-          : 'Formular angelegt — jetzt Felder und Design anpassen.',
+        gate !== 'ok'
+          ? `Formular als Entwurf angelegt — jetzt Felder und Design anpassen. Live geht es, sobald ${gate === 'details' ? 'Rechnungsdaten und eine Zahlungsart hinterlegt sind' : 'eine Zahlungsart hinterlegt ist'} (Einstellungen → Abrechnung).${feeEur > 0 ? ` Aktiv kostet es ${formatChannelFee(feeEur)} pro Monat.` : ''}`
+          : feeEur > 0
+            ? `Formular als Entwurf angelegt — jetzt Felder und Design anpassen. Aktiv kostet es ${formatChannelFee(feeEur)} pro Monat; es startet erst, wenn du den Kanal aktivierst.`
+            : 'Formular angelegt — jetzt Felder und Design anpassen.',
     })
   );
 }

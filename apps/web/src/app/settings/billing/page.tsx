@@ -22,6 +22,9 @@ import {
   canViewArea,
   isAdminRole,
   type BillingCategory,
+  TEST_PHASE_DAILY_MESSAGES,
+  loadFreeUsage,
+  wasFree,
 } from '@zendori/core';
 import { loadBillingAccountState } from '@/lib/billing-account';
 import { listInvoices, loadBillingRecipient } from '@/lib/invoices';
@@ -141,6 +144,12 @@ export default async function CustomerBillingPage({
   const invoice = await getOrgInvoice(admin, orgId, period, catalog);
   const tier = resolveOrgTier(catalog, orgId);
 
+  // Test phase of a self-registered organization (0051): what happened before
+  // the first channel went live is free — the totals already leave it out
+  // (billing_org_rollup); the single events below are marked the same way.
+  const free = await loadFreeUsage(admin, orgId);
+  const FREE_NOTE = 'kostenlos (Testphase)';
+
   const usedLines = invoice.usage.lines.filter((line) => line.quantity > 0 || line.priceEur > 0);
   const hasRecurring = invoice.recurring.length > 0;
   const isEmpty = usedLines.length === 0 && !hasRecurring;
@@ -170,6 +179,9 @@ export default async function CustomerBillingPage({
       .map((r): LogRow | null => {
         const meta = AI_EVENT_META[r.step];
         if (!meta) return null;
+        if (wasFree(free, r.created_at)) {
+          return { when: r.created_at, label: meta.label, detail: FREE_NOTE, priceEur: 0 };
+        }
         return {
           when: r.created_at,
           label: meta.label,
@@ -202,6 +214,9 @@ export default async function CustomerBillingPage({
           r.category === 'data_action' && typeof r.metadata?.label === 'string'
             ? r.metadata.label
             : null;
+        if (wasFree(free, r.occurred_at)) {
+          return { when: r.occurred_at, label: meta.label, detail: FREE_NOTE, priceEur: 0 };
+        }
         return {
           when: r.occurred_at,
           label: meta.label,
@@ -272,8 +287,9 @@ export default async function CustomerBillingPage({
           ? 'invoices'
           : requestedTab === 'usage'
             ? 'usage'
-            : // no tab asked for: where something is to do, else the month
-              setupIncomplete && canEditBilling
+            : // no tab asked for: where something is to do, else the month. In
+              // the test phase nothing is due yet (0051) — the month it is.
+              setupIncomplete && canEditBilling && free.kind !== 'open'
               ? 'details'
               : 'usage';
   const tabHref = (key: BillingTab): string =>
@@ -320,6 +336,17 @@ export default async function CustomerBillingPage({
         <div className="page-body">
           <DismissibleBanners error={detailsOpen ? undefined : error} notice={notice} />
 
+          {/* on every tab: it explains the amounts AND why payment details can wait */}
+          {free.kind === 'open' ? (
+            <Callout title="Testphase: Bisher ist alles kostenlos">
+              Solange noch kein Kanal live ist, berechnen wir nichts – ausgenommen bestellte
+              Rufnummern. Tests im Reiter „Test“ eines Chat-Kanals sind dabei auf{' '}
+              {TEST_PHASE_DAILY_MESSAGES} Nachrichten in 24 Stunden begrenzt. Rechnungsdaten und
+              eine Zahlungsart brauchst du, sobald ein Kanal live gehen soll; ab dann zählt der
+              Verbrauch nach deiner Preisliste.
+            </Callout>
+          ) : null}
+
           {activeTab !== 'details' ? null : stripeBilling ? (
             <StripeBillingSection
               orgId={orgId}
@@ -360,6 +387,15 @@ export default async function CustomerBillingPage({
             </select>
             <Button type="submit">Anzeigen</Button>
           </form>
+
+          {free.kind === 'until' &&
+          Date.parse(free.iso) > Date.parse(period.fromIso) &&
+          Date.parse(free.iso) <= Date.parse(period.toIso) ? (
+            <Callout>
+              Bis zum {formatDateTime(free.iso)} lief deine Testphase. Was davor lag, ist kostenlos
+              und steht nicht in den Beträgen dieses Monats.
+            </Callout>
+          ) : null}
 
           <Section title={period.label}>
             <Stats>

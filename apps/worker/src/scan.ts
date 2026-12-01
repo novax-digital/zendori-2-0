@@ -20,6 +20,7 @@ import {
   pruneAgentPrompts,
   type AgentPromptJob,
 } from './pipeline/agent-prompt.js';
+import { pruneSignups } from './pipeline/signups.js';
 import {
   LEARN_DISTILL_QUEUE,
   LEARN_DISTILL_RETRY_LIMIT,
@@ -198,6 +199,8 @@ export function startScan(boss: PgBoss, logger: Logger): () => void {
         await pruneMemberNotifications(supabase);
         await pruneStripeEvents(supabase);
         await pruneAgentPrompts(supabase);
+        // 0051: sign-ups whose confirmation link was never used
+        await pruneSignups(supabase);
         // Phase 14a: re-read MCP tool lists that are older than a day, so a
         // changed tool is noticed without anyone opening the settings page.
         await requestStaleMcpSyncs(supabase);

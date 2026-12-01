@@ -45,6 +45,7 @@ import {
   isMissingColumnError,
   type SupabaseClient,
 } from './db.js';
+import { fixedFeesInMonth, loadFreeUsage } from './test-phase.js';
 
 
 // Billing rollup + invoicing (migrations 0021/0022). Runs only in guarded
@@ -90,6 +91,12 @@ export interface BillingBreakdown {
    * line: they are charged per month through the package (getOrgInvoice).
    */
   numberCounts: NumberCounts;
+  /**
+   * Usage of the span that is NOT in `lines` because it fell into the test
+   * phase of a self-registered organization (0051): entries and what they cost
+   * us. Zero for everybody else and before the migration.
+   */
+  freeUsage: { quantity: number; costUsd: number };
 }
 
 type RollupRow = { category: string; quantity: number | string; cost_usd: number | string };
@@ -181,7 +188,18 @@ export async function getOrgBilling(
     }
   }
 
-  return { orgId, fromIso, toIso, lines, totalCostUsd, totalPriceEur, numberCounts };
+  // what the test phase cost us in the span (0051; the row is absent before it)
+  const free = get('free_usage');
+  return {
+    orgId,
+    fromIso,
+    toIso,
+    lines,
+    totalCostUsd,
+    totalPriceEur,
+    numberCounts,
+    freeUsage: { quantity: free.quantity, costUsd: free.costUsd },
+  };
 }
 
 /**
@@ -249,6 +267,8 @@ export interface PackageRow {
   /** Fee per phone number and month (0043; empty before the migration). */
   numbers: NumberFees;
   isActive: boolean;
+  /** The package a new self sign-up gets (0051; false before the migration). At most one. */
+  isSignupDefault: boolean;
 }
 
 export interface SubscriptionRow {
@@ -324,6 +344,7 @@ function parsePackage(row: {
   channels: unknown;
   numbers?: unknown;
   is_active: boolean;
+  is_signup_default?: boolean | null;
 }): PackageRow {
   const channels = packageChannelsSchema.safeParse(row.channels ?? {});
   const numbers = numberFeesSchema.safeParse(row.numbers ?? {});
@@ -338,6 +359,7 @@ function parsePackage(row: {
     channels: channels.success ? (channels.data as PackageChannels) : {},
     numbers: numbers.success ? numbers.data : {},
     isActive: row.is_active,
+    isSignupDefault: row.is_signup_default === true,
   };
 }
 
@@ -385,6 +407,8 @@ export async function loadBillingCatalog(admin: SupabaseClient): Promise<Billing
   const pkgData = await selectTolerant(
     (columns) => admin.from('packages').select(columns),
     [
+      // 0051: the package of new sign-ups
+      `${PACKAGE_COLUMNS}, yearly_discount_percent, numbers, is_signup_default`,
       `${PACKAGE_COLUMNS}, yearly_discount_percent, numbers`,
       `${PACKAGE_COLUMNS}, yearly_discount_percent`,
       PACKAGE_COLUMNS,
@@ -534,12 +558,11 @@ export interface OrgInvoice {
   channelCountsByQuota: boolean;
   packageName: string | null;
   interval: BillingInterval | null;
-}
-
-/** Does the given month contain the subscription's start (for the one-time setup fee)? */
-function isSetupMonth(startedAtIso: string, fromIso: string, toIso: string): boolean {
-  const start = Date.parse(startedAtIso);
-  return Number.isFinite(start) && start >= Date.parse(fromIso) && start < Date.parse(toIso);
+  /**
+   * The month lies wholly in the test phase of a self-registered organization
+   * (0051): the package's fixed fees were left out, as its usage is.
+   */
+  fixedFeesWaived: boolean;
 }
 
 /**
@@ -547,6 +570,12 @@ function isSetupMonth(startedAtIso: string, fromIso: string, toIso: string): boo
  * list) + monthly fees + setup. The fee per channel is charged for the channels
  * that were ACTIVE in the month (0045). Phone numbers are a monthly fee of the
  * package, charged per active number; without a package they are passed on at cost.
+ *
+ * A self-registered organization pays nothing before its first channel is live
+ * (0051): the rollup leaves that usage out, and the package's fixed fees start
+ * with the month the first channel went live (fixedFeesInMonth). Phone numbers
+ * are not part of that — a number is ordered with payment details on file and
+ * costs from the day it is active.
  */
 export async function getOrgInvoice(
   admin: SupabaseClient,
@@ -567,6 +596,7 @@ export async function getOrgInvoice(
   let setupEur = 0;
   let packageName: string | null = null;
   let interval: BillingInterval | null = null;
+  let fixedFeesWaived = false;
 
   if (sub && pkg) {
     interval = sub.interval;
@@ -577,10 +607,17 @@ export async function getOrgInvoice(
     const active = await getActiveChannelCounts(admin, orgId, period.fromIso, period.toIso);
     channelCountsByQuota = active === null;
     channelCounts = active ?? includedChannelCounts(terms);
-    recurring = recurringFeeLines(terms, sub.interval, channelCounts);
-    if (isSetupMonth(sub.startedAt, period.fromIso, period.toIso)) {
-      setupEur = round2(terms.setupFeeEur);
-    }
+    // nothing fixed before the first channel of a self-registered organization
+    // is live (0051); everybody else: as before
+    const fixed = fixedFeesInMonth(
+      await loadFreeUsage(admin, orgId),
+      sub.startedAt,
+      period.fromIso,
+      period.toIso
+    );
+    fixedFeesWaived = !fixed.charged;
+    if (fixed.charged) recurring = recurringFeeLines(terms, sub.interval, channelCounts);
+    if (fixed.setupDue) setupEur = round2(terms.setupFeeEur);
   }
 
   const numberLines = numberFeeLines(terms, usage.numberCounts, catalog.ctx);
@@ -610,6 +647,7 @@ export async function getOrgInvoice(
     channelCountsByQuota,
     packageName,
     interval,
+    fixedFeesWaived,
   };
 }
 

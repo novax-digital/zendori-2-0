@@ -21,7 +21,7 @@ import { loadBillingAccountState, loadSetupMailState } from '@/lib/billing-accou
 import { listInvoices, loadBillingRecipient, loadSellerState } from '@/lib/invoices';
 import { href } from '@/lib/href';
 import { stripeRuntime } from '@/lib/stripe';
-import { berlinDate, periodKeyOf, shiftPeriodKey } from '@zendori/core';
+import { berlinDate, loadFreeUsage, periodKeyOf, shiftPeriodKey } from '@zendori/core';
 import BillingDetailsFields from '@/components/billing/BillingDetailsFields';
 import InvoiceTable from '@/components/billing/InvoiceTable';
 import DismissibleBanners from '@/components/DismissibleBanners';
@@ -32,6 +32,7 @@ import Drawer from '@/components/ui/Drawer';
 import { EmptyState, Property, PropertyList, Section, Tabs } from '@/components/ui/Layout';
 import PageHeader from '@/components/ui/PageHeader';
 import AdminUnavailable from '../../_components/AdminUnavailable';
+import SignupRecord, { loadSignupRecord } from '../../_components/SignupRecord';
 import TermsSummary from '../../_components/TermsSummary';
 import {
   StripeBillingDrawer,
@@ -113,6 +114,15 @@ export default async function AdminOrgBillingPage({
   );
 
   const costEur = (usd: number) => Math.round(usd * catalog.ctx.usdToEur * 100) / 100;
+
+  // Self sign-up (0051): the registration record and the test phase. Both are
+  // empty for an organization the operator created.
+  const [signupRecord, freeUsage] = await Promise.all([
+    loadSignupRecord(admin, orgId),
+    loadFreeUsage(admin, orgId),
+  ]);
+  // what the test phase left out of this month's amounts, and what it cost us
+  const freeInMonth = invoice.usage.freeUsage;
 
   const [{ data: aiRunsData }, { data: usageData }] = await Promise.all([
     admin
@@ -245,6 +255,22 @@ export default async function AdminOrgBillingPage({
             </select>
             <Button type="submit">Anzeigen</Button>
           </form>
+
+          {freeInMonth.quantity > 0 || invoice.fixedFeesWaived ? (
+            <Callout title="Testphase">
+              {freeInMonth.quantity > 0 ? (
+                <>
+                  {freeInMonth.quantity === 1 ? '1 Vorgang' : `${freeInMonth.quantity} Vorgänge`} aus
+                  der Testphase {freeInMonth.quantity === 1 ? 'steht' : 'stehen'} nicht in den
+                  Beträgen unten. Einkauf: {formatEurCost(freeInMonth.costUsd * catalog.ctx.usdToEur)}
+                  .{' '}
+                </>
+              ) : null}
+              {invoice.fixedFeesWaived
+                ? 'Die festen Gebühren des Pakets fallen erst ab dem Monat an, in dem der erste Kanal live geht.'
+                : null}
+            </Callout>
+          ) : null}
 
           <Section
             title={`Rechnung ${period.label}`}
@@ -421,6 +447,7 @@ export default async function AdminOrgBillingPage({
 
         <aside className="page-rail" aria-label="Konditionen und Stripe">
           <TermsSummary catalog={catalog} orgId={orgId} channelCounts={chargedChannels} />
+          {signupRecord ? <SignupRecord record={signupRecord} free={freeUsage} /> : null}
           <div className="rail-section">
             <h2>Rechnungsdaten</h2>
             {recipient.details ? (

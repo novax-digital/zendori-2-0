@@ -475,6 +475,16 @@ Zendori rechnet, Stripe kassiert: Die Zahlen auf dieser Seite bleiben die Grundl
 übernimmt nur Zahlungsart, Rechnungsdokument und Einzug — pro Kunde vom Betreiber eingeschaltet.
 Beschreibung, Einrichtung und Testanleitung: [phase-15-stripe.md](phase-15-stripe.md).
 
+## Testphase selbst angemeldeter Kunden (Migration 0051)
+
+Eine Organisation, die sich selbst angemeldet hat, zahlt nichts, bevor ihr erster Kanal live ist:
+`billing_org_rollup` lässt Verbrauch vor diesem Moment aus (und meldet ihn als Zeile `free_usage`,
+mit dem, was er uns gekostet hat), und `getOrgInvoice` berechnet die festen Gebühren eines Pakets
+erst ab dem Monat, in dem der erste Kanal live ging (`fixedFeesInMonth`, voller Monat;
+Einrichtungsgebühr in diesem Monat). Rufnummern sind davon ausgenommen. Für alle anderen
+Organisationen ändert sich nichts. Der Monatslauf überspringt einen Monat ohne Betrag still
+(„nichts zu berechnen“), auch wenn Rechnungsdaten fehlen. Details: docs/signup.md.
+
 ## Sichtbarkeit / DSGVO
 
 - Kunde sieht **Menge + €** (nur Inhaber). Unsere USD-Kosten und der Aufschlag

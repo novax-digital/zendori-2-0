@@ -525,3 +525,51 @@
     transform: none;
   }
 }
+
+/* --- self sign-up (/register) ------------------------------------------------- */
+/* the consent line: box left, sentence with its links right */
+.authx-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.authx .authx-check input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.authx-check a {
+  color: var(--primary);
+  font-weight: 500;
+  text-decoration: none;
+}
+.authx-check a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* a field for scripts only: off-screen, out of the tab order (see actions.ts) */
+.authx-hp {
+  position: absolute;
+  left: -10000px;
+  top: auto;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+/* small line under a form ("what happens next") */
+.authx-note {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+.authx-note strong {
+  color: var(--ink);
+  font-weight: 600;
+}

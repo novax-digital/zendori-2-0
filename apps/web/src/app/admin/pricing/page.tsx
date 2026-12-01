@@ -118,6 +118,8 @@ export default async function AdminPricingPage({
     return a.name.localeCompare(b.name);
   });
   const packages = [...catalog.packages.values()].sort((a, b) => a.name.localeCompare(b.name));
+  // 0051: the package a self sign-up starts with (only an active one is used)
+  const signupPackage = packages.find((pkg) => pkg.isSignupDefault && pkg.isActive) ?? null;
   const subscriptions = [...catalog.subscriptions.values()];
   const defaultList = catalog.defaultTier;
 
@@ -177,7 +179,24 @@ export default async function AdminPricingPage({
 
         <Section
           title="Pakete"
-          help="Ein Paket legt fest, was pro Monat anfällt: Grundgebühr, Kanäle und Rufnummern. Die Gebühr je Kanal zahlt ein Kunde nur für aktive Kanäle. Dazu gehört eine Verbrauchspreisliste. Abweichungen für einzelne Kunden trägst du beim Kunden ein."
+          help={
+            <>
+              Ein Paket legt fest, was pro Monat anfällt: Grundgebühr, Kanäle und Rufnummern. Die
+              Gebühr je Kanal zahlt ein Kunde nur für aktive Kanäle. Dazu gehört eine
+              Verbrauchspreisliste. Abweichungen für einzelne Kunden trägst du beim Kunden ein.{' '}
+              {signupPackage ? (
+                <>
+                  Wer sich selbst registriert, startet mit dem Paket{' '}
+                  <strong>{signupPackage.name}</strong>.
+                </>
+              ) : (
+                <>
+                  Wer sich selbst registriert, startet ohne Paket und zahlt nur nach Verbrauch. Ein
+                  Paket dafür markierst du auf seiner Seite mit „Für neue Anmeldungen“.
+                </>
+              )}
+            </>
+          }
         >
           {packageRows.length === 0 ? (
             <EmptyState
@@ -214,15 +233,26 @@ export default async function AdminPricingPage({
                         </Link>
                       </td>
                       <td>
-                        {pkg.isActive ? (
-                          <Badge tone="success" dot>
-                            Aktiv
-                          </Badge>
-                        ) : (
-                          <Badge tone="muted" dot>
-                            Inaktiv
-                          </Badge>
-                        )}
+                        <span className="row">
+                          {pkg.isActive ? (
+                            <Badge tone="success" dot>
+                              Aktiv
+                            </Badge>
+                          ) : (
+                            <Badge tone="muted" dot>
+                              Inaktiv
+                            </Badge>
+                          )}
+                          {/* 0051: the package a self sign-up starts with */}
+                          {pkg.isSignupDefault ? (
+                            <Badge
+                              tone="info"
+                              title="Wer sich selbst registriert, startet mit diesem Paket."
+                            >
+                              Neue Anmeldungen
+                            </Badge>
+                          ) : null}
+                        </span>
                       </td>
                       <td className="muted">{channelSummary(pkg)}</td>
                       <td className="num">

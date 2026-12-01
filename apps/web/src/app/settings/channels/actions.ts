@@ -20,7 +20,14 @@ import {
   WIDGET_RADII,
   WIDGET_SCHEMES,
 } from '@zendori/channels';
-import { encryptSecret, type Channel } from '@zendori/core';
+import {
+  PAYMENT_GATE_MESSAGES,
+  PAYMENT_REQUIRED_CODE,
+  encryptSecret,
+  loadPaymentGate,
+  type Channel,
+  type PaymentGate,
+} from '@zendori/core';
 import { channelFeeOf, formatChannelFee, loadChannelFees } from '@/lib/channel-fees';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { DEFAULT_THEME, generatePublicToken } from '@/lib/widget/session';
@@ -90,8 +97,23 @@ function createErrorUrl(formData: FormData, org: string, error: string): string 
 // (inactive): it can be set up in peace, and the fee starts with a deliberate
 // "Kostenpflichtig aktivieren". Free kinds are active at once, as before.
 
-/** Notice after creating a channel: what was created, and — for a draft — what activating costs. */
-function createdNotice(what: string, feeEur: number, extra = ''): string {
+// --- payment details before a channel goes live (migration 0051) ------------------
+// An organization that is billed through Stripe — every self-registered one —
+// can put a channel live only with billing details and a payment method on
+// file. Until then a new channel is a draft: it can be set up and, for a chat,
+// tried out on its "Test" tab. The database enforces this for members (trigger
+// channels_require_payment); the actions ask first, so nobody runs into it.
+
+/** Notice after creating a channel: what was created, and — for a draft — why and what activating costs. */
+function createdNotice(what: string, feeEur: number, extra = '', gate: PaymentGate = 'ok'): string {
+  if (gate !== 'ok') {
+    const missing =
+      gate === 'details'
+        ? 'Rechnungsdaten und eine Zahlungsart hinterlegt sind'
+        : 'eine Zahlungsart hinterlegt ist';
+    const fee = feeEur > 0 ? ` Aktiv kostet er ${formatChannelFee(feeEur)} pro Monat.` : '';
+    return `${what} als Entwurf angelegt. Du kannst alles einrichten und testen; live geht der Kanal, sobald ${missing} (Einstellungen → Abrechnung).${fee}${extra}`;
+  }
   return feeEur > 0
     ? `${what} als Entwurf angelegt. Aktiv kostet der Kanal ${formatChannelFee(feeEur)} pro Monat — er startet erst, wenn du ihn aktivierst.${extra}`
     : `${what} angelegt.${extra}`;
@@ -127,12 +149,14 @@ export async function createWidgetChannel(formData: FormData): Promise<void> {
   const feeEur = channelFeeOf(await loadChannelFees(org), 'chat');
 
   const supabase = await createSupabaseServerClient();
+  const gate = await loadPaymentGate(supabase, org);
   const { error } = await supabase.from('channels').insert({
     org_id: org,
     type: 'chat',
     name,
-    // a paid kind starts as a draft (0045)
-    is_active: feeEur <= 0,
+    // a paid kind starts as a draft (0045), and so does every channel while
+    // payment details are missing (0051)
+    is_active: feeEur <= 0 && gate === 'ok',
     config: {
       widget: true,
       public_token: generatePublicToken(),
@@ -146,7 +170,7 @@ export async function createWidgetChannel(formData: FormData): Promise<void> {
   }
 
   revalidatePath('/settings/channels');
-  redirect(channelsUrl(org, { notice: createdNotice('Widget-Channel', feeEur) }));
+  redirect(channelsUrl(org, { notice: createdNotice('Widget-Channel', feeEur, '', gate) }));
 }
 
 // --- update widget theme ---------------------------------------------------------
@@ -342,12 +366,14 @@ export async function createIntakeAddress(formData: FormData): Promise<void> {
     redirect(createErrorUrl(formData, org, 'Intake-Adresse konnte nicht angelegt werden.'));
   }
   const feeEur = channelFeeOf(await loadChannelFees(org), purpose === 'form' ? 'form' : 'email');
+  const gate = await loadPaymentGate(supabase, org);
   const { error } = await supabase.from('channels').insert({
     org_id: org,
     type: 'email',
     name,
-    // a paid kind starts as a draft (0045)
-    is_active: feeEur <= 0,
+    // a paid kind starts as a draft (0045); so does every channel while
+    // payment details are missing (0051)
+    is_active: feeEur <= 0 && gate === 'ok',
     config: config.data,
   });
   if (error) {
@@ -357,7 +383,12 @@ export async function createIntakeAddress(formData: FormData): Promise<void> {
   revalidatePath('/settings/channels');
   redirect(
     channelsUrl(org, {
-      notice: createdNotice(purpose === 'form' ? 'Formular-Adresse' : 'E-Mail-Adresse', feeEur),
+      notice: createdNotice(
+        purpose === 'form' ? 'Formular-Adresse' : 'E-Mail-Adresse',
+        feeEur,
+        '',
+        gate
+      ),
     })
   );
 }
@@ -565,6 +596,14 @@ export async function setChannelActive(formData: FormData): Promise<void> {
       .maybeSingle();
     if (!current) redirect(back({ error: 'Kanal-Status konnte nicht geändert werden.' }));
     const row = current as Pick<Channel, 'type' | 'config'> & { is_active: boolean };
+    // Going live needs billing details and a payment method where the
+    // organization is billed through Stripe (0051). Asked before the fee, so the
+    // first thing a user reads is what is missing — not a price they cannot
+    // accept yet. Old test channels reach no customer and are not held back.
+    if (!row.is_active && channelKindOf(row) !== 'test') {
+      const gate = await loadPaymentGate(supabase, org);
+      if (gate !== 'ok') redirect(back({ error: PAYMENT_GATE_MESSAGES[gate] }));
+    }
     feeEur = channelFeeOf(await loadChannelFees(org), channelKindOf(row));
     if (feeEur > 0 && !row.is_active && formData.get('confirmFee') !== '1') {
       redirect(
@@ -581,6 +620,10 @@ export async function setChannelActive(formData: FormData): Promise<void> {
     .eq('org_id', org)
     .eq('id', channelId)
     .select('id');
+  // the database said what the check above asks (the details changed in between)
+  if (error?.code === PAYMENT_REQUIRED_CODE) {
+    redirect(back({ error: PAYMENT_GATE_MESSAGES.details }));
+  }
   if (error || !data || data.length === 0) {
     redirect(back({ error: 'Kanal-Status konnte nicht geändert werden.' }));
   }
@@ -719,12 +762,14 @@ export async function createWhatsappTwilioChannel(formData: FormData): Promise<v
   const feeEur = channelFeeOf(await loadChannelFees(org), 'whatsapp');
 
   const supabase = await createSupabaseServerClient();
+  const gate = await loadPaymentGate(supabase, org);
   const { error } = await supabase.from('channels').insert({
     org_id: org,
     type: 'whatsapp',
     name,
-    // a paid kind starts as a draft (0045)
-    is_active: feeEur <= 0,
+    // a paid kind starts as a draft (0045); so does every channel while
+    // payment details are missing (0051)
+    is_active: feeEur <= 0 && gate === 'ok',
     config: config.data,
   });
   if (error) {
@@ -743,7 +788,8 @@ export async function createWhatsappTwilioChannel(formData: FormData): Promise<v
       notice: createdNotice(
         'WhatsApp-Kanal (Twilio)',
         feeEur,
-        ' Bitte die Webhook-URL im Twilio-Console eintragen.'
+        ' Bitte die Webhook-URL im Twilio-Console eintragen.',
+        gate
       ),
     })
   );

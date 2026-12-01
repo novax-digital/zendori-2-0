@@ -54,6 +54,16 @@ export interface PackageEditorProps {
   id: string;
   name: string;
   isActive: boolean;
+  /**
+   * The package of new self sign-ups (0051). `null` = the database does not
+   * know the switch yet (migration pending): it is not shown and not saved.
+   */
+  signupDefault: {
+    /** This package is the marked one. */
+    isDefault: boolean;
+    /** Name of ANOTHER package that carries the mark now, if any. */
+    otherName: string | null;
+  } | null;
   /** null = the standard list. */
   priceTierId: string | null;
   setupFeeEur: number;
@@ -229,6 +239,38 @@ export default function PackageEditor(props: PackageEditorProps) {
                   defaultChecked={props.isActive}
                 />
               </SettingRow>
+              {props.signupDefault ? (
+                <SettingRow
+                  label="Für neue Anmeldungen"
+                  help={
+                    <>
+                      Wer sich selbst registriert, startet mit diesem Paket. Das kann immer nur ein
+                      Paket sein; ist keines markiert, zahlen neue Kunden nur nach Verbrauch. Feste
+                      Gebühren fallen bei ihnen erst ab dem Monat an, in dem ihr erster Kanal live
+                      geht.
+                      {props.signupDefault.otherName ? (
+                        <>
+                          {' '}
+                          Zurzeit ist „{props.signupDefault.otherName}“ markiert – beim Speichern
+                          wechselt die Markierung hierher.
+                        </>
+                      ) : null}
+                    </>
+                  }
+                  htmlFor="pkg-signup"
+                >
+                  {/* tells the action that the switch was on the page (an
+                      unchecked box sends nothing) */}
+                  <input type="hidden" name="signupDefaultKnown" value="1" />
+                  <input
+                    id="pkg-signup"
+                    name="isSignupDefault"
+                    type="checkbox"
+                    className="switch"
+                    defaultChecked={props.signupDefault.isDefault}
+                  />
+                </SettingRow>
+              ) : null}
             </Section>
 
             <Section

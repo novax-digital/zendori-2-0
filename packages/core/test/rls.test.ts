@@ -3277,3 +3277,187 @@ describe.skipIf(!enabled)('Test conversations (0050)', () => {
     expect(Number(second.data!.number)).toBe(Number(first.data!.number) + 1);
   });
 });
+
+describe.skipIf(!enabled)('Self sign-up (0051): record, test phase, payment gate', () => {
+  let admin: SupabaseClient;
+  let owner: SupabaseClient;
+  let stranger: SupabaseClient;
+  let anon: SupabaseClient;
+  let ownerId: string;
+  let strangerId: string;
+  let orgId: string;
+  let channelId: string;
+  const ownerEmail = `signup-owner-${randomUUID()}@test.zendori.dev`;
+  const strangerEmail = `signup-stranger-${randomUUID()}@test.zendori.dev`;
+  const password = `pw-${randomUUID()}`;
+  const tokenHash = (): string => randomUUID().replace(/-/g, '').repeat(2);
+
+  beforeAll(async () => {
+    admin = createClient(url!, serviceKey!, { auth: { persistSession: false } });
+    const created = await Promise.all(
+      [ownerEmail, strangerEmail].map((email) =>
+        admin.auth.admin.createUser({ email, password, email_confirm: true })
+      )
+    );
+    ownerId = created[0]!.data.user!.id;
+    strangerId = created[1]!.data.user!.id;
+
+    // as apps/web/src/lib/signup.ts does it: organization, owner, Stripe
+    // billing, and the confirmed sign-up that marks it as self-registered
+    const { data: org } = await admin
+      .from('organizations')
+      .insert({ name: 'Signup Org', slug: `signup-org-${randomUUID().slice(0, 8)}` })
+      .select('id')
+      .single();
+    orgId = org!.id as string;
+    await admin.from('org_members').insert({ org_id: orgId, user_id: ownerId, role: 'owner' });
+    await admin
+      .from('billing_stripe_customers')
+      .insert({ org_id: orgId, livemode: false, enabled: true, invoice_from: '2026-12' });
+    const now = new Date().toISOString();
+    const { error: signupError } = await admin.from('signups').insert({
+      email: ownerEmail,
+      name: 'Olga Owner',
+      company: 'Signup Org',
+      token_hash: tokenHash(),
+      expires_at: now,
+      accepted_at: now,
+      accepted_documents: [{ key: 'terms', label: 'AGB', url: 'https://zendori.ai/agb' }],
+      completed_at: now,
+      user_id: ownerId,
+      org_id: orgId,
+    });
+    expect(signupError).toBeNull();
+
+    owner = createClient(url!, anonKey!, { auth: { persistSession: false } });
+    stranger = createClient(url!, anonKey!, { auth: { persistSession: false } });
+    anon = createClient(url!, anonKey!, { auth: { persistSession: false } });
+    expect((await owner.auth.signInWithPassword({ email: ownerEmail, password })).error).toBeNull();
+    expect(
+      (await stranger.auth.signInWithPassword({ email: strangerEmail, password })).error
+    ).toBeNull();
+  });
+
+  afterAll(async () => {
+    if (orgId) await admin.from('organizations').delete().eq('id', orgId);
+    if (ownerId) await admin.auth.admin.deleteUser(ownerId);
+    if (strangerId) await admin.auth.admin.deleteUser(strangerId);
+  });
+
+  it('the sign-ups are invisible and unwritable for clients — the own record included', async () => {
+    for (const client of [owner, stranger, anon]) {
+      const { data } = await client.from('signups').select('*');
+      expect(data ?? []).toHaveLength(0);
+      const now = new Date().toISOString();
+      const inserted = await client.from('signups').insert({
+        email: `x-${randomUUID()}@test.zendori.dev`,
+        name: 'Xaver',
+        company: 'Xy GmbH',
+        token_hash: tokenHash(),
+        expires_at: now,
+        accepted_at: now,
+        accepted_documents: [],
+      });
+      expect(inserted.error).not.toBeNull();
+    }
+    const { data: record } = await admin.from('signups').select('org_id').eq('org_id', orgId);
+    expect(record).toHaveLength(1);
+  });
+
+  it('a second registration record for the same organization is refused', async () => {
+    const now = new Date().toISOString();
+    const second = await admin.from('signups').insert({
+      email: `second-${randomUUID()}@test.zendori.dev`,
+      name: 'Zwei',
+      company: 'Signup Org',
+      token_hash: tokenHash(),
+      expires_at: now,
+      accepted_at: now,
+      accepted_documents: [],
+      completed_at: now,
+      org_id: orgId,
+    });
+    expect(second.error?.code).toBe('23505');
+  });
+
+  it('the test phase and its numbers are for the service role only', async () => {
+    const usage = await admin.rpc('org_test_usage', { p_org_id: orgId });
+    expect(usage.error).toBeNull();
+    expect(usage.data).toEqual([{ in_test_phase: true, messages_last_day: 0 }]);
+    const free = await admin.rpc('billing_free_until', { p_org_id: orgId });
+    expect(free.data).toBe('infinity');
+
+    for (const client of [owner, stranger, anon]) {
+      expect((await client.rpc('org_test_usage', { p_org_id: orgId })).error).not.toBeNull();
+      expect((await client.rpc('billing_free_until', { p_org_id: orgId })).error).not.toBeNull();
+    }
+  });
+
+  it('only a member may ask what is missing before a channel goes live', async () => {
+    expect((await owner.rpc('org_payment_gate', { p_org_id: orgId })).data).toBe('details');
+    expect((await admin.rpc('org_payment_gate', { p_org_id: orgId })).data).toBe('details');
+    expect((await stranger.rpc('org_payment_gate', { p_org_id: orgId })).error).not.toBeNull();
+    expect((await anon.rpc('org_payment_gate', { p_org_id: orgId })).error).not.toBeNull();
+  });
+
+  it('a member sets up a draft but cannot put it live without payment details', async () => {
+    const { data: draft, error } = await owner
+      .from('channels')
+      .insert({ org_id: orgId, type: 'chat', name: 'Entwurf', is_active: false, config: { widget: true } })
+      .select('id')
+      .single();
+    expect(error).toBeNull();
+    channelId = draft!.id as string;
+
+    const live = await owner.from('channels').update({ is_active: true }).eq('id', channelId);
+    expect(live.error?.code).toBe('ZP001');
+    const born = await owner
+      .from('channels')
+      .insert({ org_id: orgId, type: 'chat', name: 'Sofort live', config: { widget: true } });
+    expect(born.error?.code).toBe('ZP001');
+
+    const { data: still } = await admin.from('channels').select('is_active').eq('org_id', orgId);
+    expect(still).toEqual([{ is_active: false }]);
+  });
+
+  it('with details and a payment method the member goes live — and the test phase ends', async () => {
+    await admin.from('billing_accounts').upsert({
+      org_id: orgId,
+      legal_name: 'Signup Org GmbH',
+      address_line1: 'Weg 1',
+      postal_code: '12345',
+      city: 'Berlin',
+      country: 'DE',
+      billing_email: ownerEmail,
+    });
+    expect((await owner.rpc('org_payment_gate', { p_org_id: orgId })).data).toBe('payment');
+    await admin
+      .from('billing_stripe_customers')
+      .update({ payment_method_id: 'pm_test', payment_method_type: 'card', payment_method_label: 'Visa •••• 4242' })
+      .eq('org_id', orgId);
+    expect((await owner.rpc('org_payment_gate', { p_org_id: orgId })).data).toBe('ok');
+
+    const live = await owner.from('channels').update({ is_active: true }).eq('id', channelId);
+    expect(live.error).toBeNull();
+
+    const usage = await admin.rpc('org_test_usage', { p_org_id: orgId });
+    expect(usage.data).toEqual([{ in_test_phase: false, messages_last_day: 0 }]);
+    const free = await admin.rpc('billing_free_until', { p_org_id: orgId });
+    expect(Number.isFinite(Date.parse(free.data as string))).toBe(true);
+  });
+
+  it('at most one package is the one of new sign-ups; members do not see packages', async () => {
+    const names = [`signup-a-${randomUUID().slice(0, 8)}`, `signup-b-${randomUUID().slice(0, 8)}`];
+    const { data: before } = await admin.from('packages').select('id').eq('is_signup_default', true);
+    // only when no package of the test database carries the mark already
+    if ((before ?? []).length === 0) {
+      const first = await admin.from('packages').insert({ name: names[0], is_signup_default: true });
+      expect(first.error).toBeNull();
+      const second = await admin.from('packages').insert({ name: names[1], is_signup_default: true });
+      expect(second.error?.code).toBe('23505');
+      await admin.from('packages').delete().in('name', names);
+    }
+    const { data: asOwner } = await owner.from('packages').select('id');
+    expect(asOwner ?? []).toHaveLength(0);
+  });
+});

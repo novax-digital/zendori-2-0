@@ -9,11 +9,21 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
-import { canAccessChannel, canViewArea, isAdminRole, type Channel } from '@zendori/core';
+import {
+  TEST_PHASE_DAILY_MESSAGES,
+  canAccessChannel,
+  canViewArea,
+  isAdminRole,
+  loadOrgTestUsage,
+  loadPaymentGate,
+  testCapReached,
+  type Channel,
+} from '@zendori/core';
 import { businessHoursSchema, hasConfiguredHours, type BusinessHours } from '@zendori/channels';
 import { requireActiveOrg } from '@/lib/org';
 import { channelFeeOf, formatChannelFee, loadChannelFees } from '@/lib/channel-fees';
 import { channelKindOf } from '@/lib/channel-limits';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { appUrl } from '@/lib/env';
 import { href } from '@/lib/href';
@@ -97,6 +107,9 @@ export default async function ChannelDetailPage({
   const flavor = channelFlavor(channel);
   // what this channel costs per month while it is active (0045); 0 = free
   const feeEur = channelFeeOf(await loadChannelFees(orgId), channelKindOf(channel));
+  // what is missing before this channel may go live (0051); old test channels
+  // reach no customer and are never held back
+  const paymentGate = flavor === 'test' ? 'ok' : await loadPaymentGate(supabase, orgId);
 
   const { count: conversationCount } = await supabase
     .from('conversations')
@@ -244,11 +257,13 @@ export default async function ChannelDetailPage({
           <SettingRow
             label="Kanal aktiv"
             help={
-              feeEur > 0
-                ? channel.is_active
-                  ? `Kostet ${formatChannelFee(feeEur)} pro Monat, solange der Kanal aktiv ist. Inaktiv empfängt er nichts und kostet nichts.`
-                  : `Entwurf: Der Kanal empfängt nichts und kostet nichts. Aktiv kostet er ${formatChannelFee(feeEur)} pro Monat.`
-                : undefined
+              !channel.is_active && paymentGate !== 'ok'
+                ? `Entwurf: Der Kanal empfängt noch nichts. Live schalten kannst du ihn, sobald ${paymentGate === 'details' ? 'Rechnungsdaten und eine Zahlungsart hinterlegt sind' : 'eine Zahlungsart hinterlegt ist'}.${feeEur > 0 ? ` Aktiv kostet er ${formatChannelFee(feeEur)} pro Monat.` : ''}`
+                : feeEur > 0
+                  ? channel.is_active
+                    ? `Kostet ${formatChannelFee(feeEur)} pro Monat, solange der Kanal aktiv ist. Inaktiv empfängt er nichts und kostet nichts.`
+                    : `Entwurf: Der Kanal empfängt nichts und kostet nichts. Aktiv kostet er ${formatChannelFee(feeEur)} pro Monat.`
+                  : undefined
             }
           >
             <ActiveToggle
@@ -257,6 +272,7 @@ export default async function ChannelDetailPage({
               isActive={channel.is_active}
               returnTo={returnTo}
               feeEur={feeEur}
+              paymentGate={paymentGate}
             />
           </SettingRow>
         </div>
@@ -340,6 +356,14 @@ export default async function ChannelDetailPage({
         .eq('agent_id', assignedAgent.id);
       agentHasActions = (count ?? 0) > 0;
     }
+    // The test phase of a self-registered organization (0051): tests cost
+    // nothing, up to a number of messages in 24 hours. The function is not
+    // callable by members — asked with the service role, behind the membership
+    // check of this page. Unknown (before the migration) = no test phase.
+    const adminClient = createSupabaseAdminClient();
+    const testUsage = adminClient ? await loadOrgTestUsage(adminClient, orgId) : null;
+    const inTestPhase = testUsage?.inTestPhase === true;
+    const testCapUsedUp = testCapReached(testUsage, false);
 
     let agentHint: ReactNode;
     if (!assignedAgent) {
@@ -395,6 +419,13 @@ export default async function ChannelDetailPage({
                 </Callout>
               )}
               {agentHint}
+              {testCapUsedUp ? (
+                <Callout tone="warn" title="Tageslimit für Tests erreicht">
+                  In den letzten 24 Stunden sind {TEST_PHASE_DAILY_MESSAGES} Testnachrichten
+                  eingegangen. Der Agent antwortet wieder, sobald die ältesten davon länger als 24
+                  Stunden zurückliegen. Mit dem ersten Live-Kanal entfällt das Limit.
+                </Callout>
+              ) : null}
             </div>
           </Section>
           <Section title="Was ein Test auslöst">
@@ -407,7 +438,17 @@ export default async function ChannelDetailPage({
                 Es entstehen keine Tickets, keine E-Mails ans Team und keine Einträge in HubSpot
                 oder einem angebundenen Endsystem.
               </li>
-              <li>Die Antworten der KI zählen wie gewohnt zum Verbrauch.</li>
+              {inTestPhase ? (
+                <li>
+                  Solange noch kein Kanal live ist, sind Tests kostenlos: bis zu{' '}
+                  {TEST_PHASE_DAILY_MESSAGES} Nachrichten in 24 Stunden (bisher{' '}
+                  {Math.min(testUsage?.messagesLastDay ?? 0, TEST_PHASE_DAILY_MESSAGES)}). Ab dem
+                  ersten Live-Kanal zählen die Antworten der KI zum Verbrauch, und das Limit
+                  entfällt.
+                </li>
+              ) : (
+                <li>Die Antworten der KI zählen wie gewohnt zum Verbrauch.</li>
+              )}
               {agentHasActions ? (
                 <li>
                   Aktionen, die in eurem Endsystem etwas ändern, führt der Agent im Test nie von
