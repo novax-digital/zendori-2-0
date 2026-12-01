@@ -23,6 +23,7 @@ import ConversationList from '@/components/inbox/ConversationList';
 import ConversationView from '@/components/inbox/ConversationView';
 import FilterBar from '@/components/inbox/FilterBar';
 import RealtimeRefresher from '@/components/inbox/RealtimeRefresher';
+import { ReplyOutbox } from '@/components/inbox/ReplyOutbox';
 import SuggestedReply from '@/components/inbox/SuggestedReply';
 import { allowedChannelIds, canEditArea, canViewArea } from '@zendori/core';
 import NoAccessPanel from '@/components/NoAccessPanel';
@@ -178,7 +179,8 @@ export default async function InboxPage({
 
         <section className="inbox-col inbox-col--thread" aria-label="Konversation">
           {detail ? (
-            <>
+            // one outbox per conversation: a reply shows in the thread while it is sent
+            <ReplyOutbox key={detail.conversation.id}>
               <ConversationView
                 detail={detail}
                 orgId={orgId}
@@ -222,13 +224,11 @@ export default async function InboxPage({
                   key={detail.conversation.id}
                   orgId={orgId}
                   conversationId={detail.conversation.id}
-                  filterStatus={filters.status}
-                  filterChannel={filters.channelId}
-                  filterQ={filters.q}
+                  channelType={detail.channel?.type}
                   cannedResponses={cannedResponses}
                 />
               </div>
-            </>
+            </ReplyOutbox>
           ) : (
             <div className="inbox-blank">
               {selectedId ? (

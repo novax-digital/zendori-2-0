@@ -475,8 +475,20 @@ export const WIDGET_CSS = `
 
 /* ---- messages -------------------------------------------------------------- */
 
-.zw-messages {
+/* the list plus what floats over it ("new message") */
+.zw-body {
+  position: relative;
   flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.zw-messages {
+  /* positioned: the offsets of its items are measured against the list itself */
+  position: relative;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 16px 14px;
@@ -554,8 +566,89 @@ export const WIDGET_CSS = `
   display: none;
 }
 
+.zw-status {
+  display: inline-flex;
+  align-items: center;
+}
+
+.zw-status svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* two ticks in the accent colour: somebody answered after this message */
+.zw-status-read {
+  color: var(--zw-accent);
+}
+
 .zw-status-failed {
   color: #dc2626;
+}
+
+/* links and emphasis inside a message */
+.zw-msg a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.zw-msg-in a {
+  color: color-mix(in srgb, var(--zw-accent) 78%, var(--zw-text));
+}
+
+.zw-msg strong {
+  font-weight: 650;
+}
+
+/* "Heute", "Gestern", a date — between the messages of two days */
+.zw-day {
+  align-self: center;
+  margin: 2px 0;
+}
+
+.zw-day span {
+  display: inline-block;
+  padding: 3px 11px;
+  border-radius: var(--zw-r-pill);
+  background: color-mix(in srgb, var(--zw-text) 7%, transparent);
+  color: var(--zw-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+/* shown while new messages arrive below what the visitor is reading */
+.zw-jump {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px 6px 14px;
+  border: 1px solid var(--zw-line);
+  border-radius: var(--zw-r-pill);
+  background: var(--zw-bg);
+  color: var(--zw-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 8px 20px -8px rgba(15, 23, 42, 0.4);
+  animation: zw-rise 0.18s ease both;
+}
+
+.zw-jump[hidden] {
+  display: none;
+}
+
+.zw-jump svg {
+  width: 14px;
+  height: 14px;
+}
+
+.zw-jump:focus-visible {
+  outline: 2px solid var(--zw-accent);
+  outline-offset: 2px;
 }
 
 /* suggested first messages below the greeting */
@@ -631,11 +724,16 @@ export const WIDGET_CSS = `
 
 /* ---- contact prompt -------------------------------------------------------- */
 
+/* a card in the conversation, below the answer it follows — it scrolls with the
+   messages and never takes room from them while somebody is typing */
 .zw-contact {
-  border-top: 1px solid var(--zw-line);
+  align-self: stretch;
+  border: 1px solid var(--zw-line);
+  border-radius: min(16px, var(--zw-r-bubble));
   background: var(--zw-bg);
-  padding: 12px 14px;
-  flex-shrink: 0;
+  padding: 12px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  animation: zw-rise 0.2s ease both;
 }
 
 .zw-contact[hidden] {
@@ -875,13 +973,52 @@ export const WIDGET_CSS = `
   .zw-root:not(.zw-preview) .zw-contact-fields input {
     font-size: 16px;
   }
+
+  /* While the on-screen keyboard is up, "the whole screen" is the part above
+     it: ui.ts measures window.visualViewport and writes it into --zw-vh /
+     --zw-vt (class zw-fit). Without the measurement the rules above apply. */
+  .zw-root.zw-fit:not(.zw-preview) .zw-panel {
+    top: var(--zw-vt, 0px);
+    bottom: auto;
+    height: var(--zw-vh, 100%);
+    max-height: none;
+  }
+
+  /* a notch above the header when the page runs edge to edge */
+  .zw-root:not(.zw-preview) .zw-header {
+    padding-top: calc(16px + env(safe-area-inset-top, 0px));
+  }
+
+  /* fingers, not a mouse pointer */
+  .zw-root:not(.zw-preview) .zw-send {
+    width: 40px;
+    height: 40px;
+  }
+
+  .zw-root:not(.zw-preview) .zw-item {
+    max-width: 88%;
+  }
+
+  /* name and e-mail below each other: an address needs the width */
+  .zw-root:not(.zw-preview) .zw-contact-fields {
+    flex-direction: column;
+  }
+}
+
+/* no double-tap zoom, no delay on a tap */
+.zw-panel,
+.zw-launcher,
+.zw-teaser {
+  touch-action: manipulation;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .zw-panel,
   .zw-item,
   .zw-chips,
-  .zw-teaser {
+  .zw-teaser,
+  .zw-contact,
+  .zw-jump {
     animation: none;
   }
 

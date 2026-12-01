@@ -100,11 +100,30 @@ const replySchema = z.object({
   content: z.string().min(1),
 });
 
+/** What sendReply reports back to the Composer. */
+export type SendReplyResult =
+  | {
+      ok: true;
+      /** messages.id of the saved reply — the thread shows it under this id. */
+      messageId: string;
+      /** messages.created_at, so the Composer's own bubble shows the same time. */
+      createdAt: string;
+      /** The reply is saved, but the e-mail / WhatsApp delivery failed. */
+      warning?: string;
+    }
+  | { error: string };
+
 /**
- * Returns the error instead of redirecting so the Composer can keep the
- * agent's draft on failure; on success it redirects like the other actions.
+ * A reply typed in the inbox. It answers with the saved message and does
+ * nothing to the page: no redirect, no revalidatePath. The Composer shows the
+ * reply itself (ReplyOutbox) and asks for fresh page data afterwards.
+ *
+ * Both alternatives were worse (docs/chat-messenger.md): a redirect made Next
+ * take the whole inbox off the screen and load it again — an empty page after
+ * every "Senden"; revalidatePath sends the new page along with the answer, and
+ * in the production build the page then often never showed it.
  */
-export async function sendReply(formData: FormData): Promise<{ error: string } | void> {
+export async function sendReply(formData: FormData): Promise<SendReplyResult> {
   const errorText = 'Antwort konnte nicht gesendet werden.';
   const parsed = replySchema.safeParse({
     org: formData.get('org'),
@@ -115,13 +134,6 @@ export async function sendReply(formData: FormData): Promise<{ error: string } |
     return { error: errorText };
   }
   const { org, conversationId, content } = parsed.data;
-  const base: InboxRedirect = {
-    org,
-    c: conversationId,
-    status: sanitizeFilterStatus(formData.get('filterStatus')),
-    channel: sanitizeFilterChannel(formData.get('filterChannel')),
-    q: sanitizeFilterQ(formData.get('filterQ')) || undefined,
-  };
 
   const supabase = await createSupabaseServerClient();
   const { data } = await supabase
@@ -156,12 +168,15 @@ export async function sendReply(formData: FormData): Promise<{ error: string } |
       content_type: 'text',
       processing_state: null,
     })
-    .select('id')
+    .select('id, created_at')
     .single();
   if (error || !insertedRow) {
     return { error: errorText };
   }
-  const messageId = (insertedRow as { id: string }).id;
+  const { id: messageId, created_at: createdAt } = insertedRow as {
+    id: string;
+    created_at: string;
+  };
 
   // Learning loop: a free-form human reply while the conversation is in human
   // mode (i.e. after a handoff) is a learning candidate — the bot could not
@@ -205,13 +220,12 @@ export async function sendReply(formData: FormData): Promise<{ error: string } |
         .update({ metadata: { delivery: { failed: true, error: result.error } } })
         .eq('org_id', org)
         .eq('id', messageId);
-      revalidatePath('/inbox');
-      redirect(
-        inboxUrl({
-          ...base,
-          error: `Antwort gespeichert, aber E-Mail-Versand fehlgeschlagen: ${result.error}`,
-        })
-      );
+      return {
+        ok: true,
+        messageId,
+        createdAt,
+        warning: `Antwort gespeichert, aber E-Mail-Versand fehlgeschlagen: ${result.error}`,
+      };
     }
 
     // store the outbound Message-ID so inbound replies thread back to this message
@@ -240,13 +254,12 @@ export async function sendReply(formData: FormData): Promise<{ error: string } |
         .update({ metadata: { delivery: { failed: true, error: result.error } } })
         .eq('org_id', org)
         .eq('id', messageId);
-      revalidatePath('/inbox');
-      redirect(
-        inboxUrl({
-          ...base,
-          error: `Antwort gespeichert, aber WhatsApp-Versand fehlgeschlagen: ${result.error}`,
-        })
-      );
+      return {
+        ok: true,
+        messageId,
+        createdAt,
+        warning: `Antwort gespeichert, aber WhatsApp-Versand fehlgeschlagen: ${result.error}`,
+      };
     }
 
     await supabase
@@ -256,8 +269,7 @@ export async function sendReply(formData: FormData): Promise<{ error: string } |
       .eq('id', messageId);
   }
 
-  revalidatePath('/inbox');
-  redirect(inboxUrl(base));
+  return { ok: true, messageId, createdAt };
 }
 
 const statusSchema = z.object({

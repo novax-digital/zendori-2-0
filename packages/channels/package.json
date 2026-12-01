@@ -13,6 +13,10 @@
     "./chat-theme": {
       "types": "./src/chat/theme.ts",
       "default": "./src/chat/theme.ts"
+    },
+    "./chat-text": {
+      "types": "./src/chat/message-text.ts",
+      "default": "./src/chat/message-text.ts"
     }
   },
   "scripts": {

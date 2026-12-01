@@ -7,6 +7,7 @@ import { href } from '@/lib/href';
 import type { ConversationDetail } from '@/lib/inbox/types';
 import type { TicketSummary } from '@/lib/tickets/types';
 import MessageThread from './MessageThread';
+import { PendingReplies } from './ReplyOutbox';
 
 /**
  * Thread column: the 56px head (contact, subject, open ticket, who answers,
@@ -117,7 +118,10 @@ export default function ConversationView({
           )}
         </div>
       </div>
-      <MessageThread messages={messages} />
+      <MessageThread
+        messages={messages}
+        pending={<PendingReplies shownIds={messages.map((message) => message.id)} />}
+      />
     </>
   );
 }

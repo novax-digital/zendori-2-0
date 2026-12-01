@@ -269,6 +269,7 @@ Erstelle `docs/legacy-analysis.md`:
 - Env-Variablen in Vercel, Production/Preview strikt getrennt. Preview-Deploys bekommen NIE produktive Resend-/WhatsApp-/Voice-/Service-Role-Keys.
 - Webhooks (Resend, WhatsApp, Voice, Widget) sind Route Handler; schnell antworten (persistieren + `processing_state='pending'` setzen), schwere Arbeit macht der Worker. Für KI-nahe Routen `maxDuration` explizit setzen.
 - Verboten in apps/web: IMAP, pg-boss, langlaufende Loops, Filesystem-State. Web ist stateless.
+- **Eine sichtbare Seite zu aktualisieren ist im Produktions-Build unzuverlässig** (das React, das Next 15.5 mitbringt, verliert das Wecksignal, wenn Seitendaten in mehreren Teilen ankommen): betrifft `router.refresh()`, `router.replace()` auf dieselbe Seite und `revalidatePath()` in einer Aktion; im Entwicklungs-Modus tritt es NICHT auf. Eine Rückmeldung, auf die sich jemand verlässt, zeigt die Komponente deshalb selbst an (Inbox-Antworten: `ReplyOutbox`) — oder die Seite wird neu aufgebaut (`redirect()`, kurz leer, aber zuverlässig). Änderungen an Aktionen und Formularen im Produktions-Build gegenprüfen. Details und offener Vorschlag: docs/chat-messenger.md.
 - Öffentliche Hooks/Widget-Routen mit Rate Limit (z. B. Upstash Ratelimit oder eigener Supabase-Counter — Entscheidung mit mir in Phase 2).
 
 ### apps/worker → Hetzner (Docker)

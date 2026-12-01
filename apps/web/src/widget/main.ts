@@ -64,6 +64,14 @@ const RETRY_DELAY_MAX_MS = 60_000;
 const TYPING_TIMEOUT_MS = 30_000;
 /** The invitation next to the launcher appears after the page had a moment to settle. */
 const TEASER_DELAY_MS = 4_000;
+// A reply must also arrive where the live connection does not (a network that
+// blocks websockets, a phone that was locked): while an answer is awaited and
+// the connection is down, the history is asked for now and then.
+const REPLY_POLL_MS = 12_000;
+// The session route allows 10 requests a minute PER IP ADDRESS, and visitors
+// often share one (an office, a mobile carrier). So the widget never asks more
+// often than this, whatever the reason — and not at all while replies arrive live.
+const SYNC_MIN_GAP_MS = 10_000;
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -201,6 +209,28 @@ function mount(config: WidgetConfig, bootData: BootstrapResponse): void {
   const realtime = new RealtimeConnection(bootData.realtime, handleReply);
 
   let typingTimer: number | null = null;
+  let replyPoll: number | null = null;
+  let syncing = false;
+  let lastSyncAt = 0;
+  /** The visitor wrote something — now or in an earlier visit of this conversation. */
+  let hasWritten = false;
+
+  /**
+   * Name and e-mail are asked for as a card in the conversation, once the
+   * visitor got an answer (or waited for one in vain) — not while they are
+   * still typing their first message.
+   */
+  function maybeAskContact(): void {
+    if (!hasWritten || isContactPromptDone(storageId)) return;
+    ui.showContactPrompt();
+  }
+
+  function stopReplyPoll(): void {
+    if (replyPoll !== null) {
+      window.clearInterval(replyPoll);
+      replyPoll = null;
+    }
+  }
 
   /** Shows the "…" bubble and (re-)arms the failsafe that removes it. */
   function showTypingIndicator(): void {
@@ -208,8 +238,17 @@ function mount(config: WidgetConfig, bootData: BootstrapResponse): void {
     if (typingTimer !== null) window.clearTimeout(typingTimer);
     typingTimer = window.setTimeout(() => {
       typingTimer = null;
+      stopReplyPoll();
       ui.hideTyping();
+      // nobody answered yet: this is when leaving an address makes sense
+      maybeAskContact();
     }, TYPING_TIMEOUT_MS);
+    if (replyPoll === null) {
+      replyPoll = window.setInterval(() => {
+        // live connection up: the reply comes by itself, nothing to ask for
+        if (!realtime.isLive()) void syncReplies();
+      }, REPLY_POLL_MS);
+    }
   }
 
   function hideTypingIndicator(): void {
@@ -217,6 +256,7 @@ function mount(config: WidgetConfig, bootData: BootstrapResponse): void {
       window.clearTimeout(typingTimer);
       typingTimer = null;
     }
+    stopReplyPoll();
     ui.hideTyping();
   }
 
@@ -229,6 +269,38 @@ function mount(config: WidgetConfig, bootData: BootstrapResponse): void {
     renderedIds.add(message.id);
     ui.addAgentMessage(message.content, { at: message.created_at });
     void appendReplyImages(message.id);
+    maybeAskContact();
+  }
+
+  /**
+   * Appends the replies the live connection did not deliver: asked while an
+   * answer is awaited without a live connection, and whenever the page comes
+   * back to the foreground (what was broadcast meanwhile is not repeated).
+   * Only replies are added — the visitor's own messages are on screen already.
+   */
+  async function syncReplies(): Promise<void> {
+    if (syncing || flushing || !activeSession) return;
+    if (Date.now() - lastSyncAt < SYNC_MIN_GAP_MS) return;
+    lastSyncAt = Date.now();
+    syncing = true;
+    try {
+      const before = activeSession.conversationId;
+      const result = await requestSession();
+      if (!result) return;
+      if (result.conversationId !== before) {
+        // the session moved on to a new conversation (ticket separation)
+        renderHistory(result.messages);
+        return;
+      }
+      for (const message of result.messages) {
+        if (message.sender_type === 'contact' || renderedIds.has(message.id)) continue;
+        handleReply(message);
+      }
+    } catch {
+      // offline or rate-limited: the next occasion asks again
+    } finally {
+      syncing = false;
+    }
   }
 
   /**
@@ -280,12 +352,15 @@ function mount(config: WidgetConfig, bootData: BootstrapResponse): void {
     hideTypingIndicator(); // a reload replaces the whole list — drop the stale timer too
     renderedIds.clear();
     ui.resetMessages();
+    let answered = false;
     for (const message of history) {
       if (message.content_type !== 'text') continue;
       renderedIds.add(message.id);
       if (message.sender_type === 'contact') {
+        hasWritten = true;
         ui.addContactMessage(message.content, message.created_at).setState('sent');
       } else {
+        answered = true;
         ui.addAgentMessage(message.content, { notify: false, at: message.created_at });
         void appendReplyImages(message.id);
       }
@@ -293,6 +368,8 @@ function mount(config: WidgetConfig, bootData: BootstrapResponse): void {
     for (const item of queue) {
       item.bubble = ui.addContactMessage(item.content);
     }
+    // the list was rebuilt — the contact card goes back to its end
+    if (answered) maybeAskContact();
   }
 
   /** Resume: reload history + resubscribe (initial load and 'online' event). */
@@ -325,6 +402,7 @@ function mount(config: WidgetConfig, bootData: BootstrapResponse): void {
   }
 
   function enqueueMessage(content: string): void {
+    hasWritten = true;
     queue.push({
       clientMessageId: generateClientMessageId(),
       content,
@@ -376,7 +454,6 @@ function mount(config: WidgetConfig, bootData: BootstrapResponse): void {
           // the reply pipeline takes several seconds — show "…" until the
           // broadcast reply arrives (or the failsafe timeout clears it)
           showTypingIndicator();
-          if (!isContactPromptDone(storageId)) ui.showContactPrompt();
         } else {
           item.bubble.setState('failed');
         }
@@ -467,6 +544,15 @@ function mount(config: WidgetConfig, bootData: BootstrapResponse): void {
       ui.setOffline(false);
       void flushQueue();
     }
+  });
+
+  // Back in the foreground (a phone that was locked, another tab, the page
+  // restored from the back/forward cache): fetch what was missed meanwhile.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void syncReplies();
+  });
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) void syncReplies();
   });
 
   // resume an existing session on load: render history + subscribe

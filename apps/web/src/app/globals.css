@@ -1436,6 +1436,24 @@ input[type='checkbox'].switch:disabled {
   margin-top: 10px;
 }
 
+/* --- Error page (app/error.tsx): an EmptyState in the middle of the area --- */
+.app-error {
+  flex: 1;
+  min-height: 60vh;
+  display: grid;
+  place-items: center;
+}
+.app-error-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.app-error-id {
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+}
+
 /* --- Avatar --- */
 .avatar {
   flex-shrink: 0;

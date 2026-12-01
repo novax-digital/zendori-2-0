@@ -6,9 +6,16 @@ import {
   type WidgetLauncherIcon,
   type WidgetTheme,
 } from '@zendori/channels/chat-theme';
+// What a message's text becomes (links, bold, bullets) and how a day is named
+// are pure functions that live next to the theme model, where they are tested.
+import { dayKey, dayLabel, richTokens } from '@zendori/channels/chat-text';
 import { WIDGET_CSS } from './styles';
 
-export type BubbleState = 'sending' | 'sent' | 'failed';
+/**
+ * `sent` = stored on the server (one tick), `read` = somebody answered after it
+ * (two ticks) — the same two steps a messenger shows.
+ */
+export type BubbleState = 'sending' | 'sent' | 'read' | 'failed';
 
 /** Handle for one optimistically rendered outgoing message bubble. */
 export interface BubbleHandle {
@@ -52,6 +59,12 @@ export interface WidgetUi {
   /** Shows the animated "…" bubble below the newest message (idempotent). */
   showTyping(): void;
   hideTyping(): void;
+  /**
+   * Call when the page area the chat can use may have changed (the on-screen
+   * keyboard, a rotation): fits the full-screen chat of a phone to what is
+   * actually visible. Safe to call any time.
+   */
+  refit(): void;
   /** Shows the small invitation next to the launcher (no-op without teaser text or when open). */
   showTeaser(): void;
 }
@@ -83,9 +96,12 @@ const TEMPLATE = `
       <button class="zw-close" type="button" aria-label="Chat schließen"></button>
     </header>
     <div class="zw-banner" role="status" hidden>Keine Verbindung — wir versuchen es erneut …</div>
-    <div class="zw-messages" aria-live="polite"></div>
+    <div class="zw-body">
+      <div class="zw-messages" aria-live="polite"></div>
+      <button class="zw-jump" type="button" hidden><span>Neue Nachricht</span></button>
+    </div>
     <div class="zw-contact" hidden>
-      <p class="zw-contact-hint">Damit wir antworten können: Name und E-Mail (optional)</p>
+      <p class="zw-contact-hint">Damit wir Sie auch später erreichen: Name und E-Mail (optional)</p>
       <div class="zw-contact-fields">
         <input class="zw-contact-name" type="text" placeholder="Name" aria-label="Name" maxlength="200" autocomplete="name" />
         <input class="zw-contact-email" type="email" placeholder="E-Mail-Adresse" aria-label="E-Mail-Adresse" maxlength="200" autocomplete="email" />
@@ -98,7 +114,7 @@ const TEMPLATE = `
     </div>
     <form class="zw-composer">
       <div class="zw-field">
-        <textarea class="zw-input" rows="1" aria-label="Nachricht schreiben" maxlength="4000"></textarea>
+        <textarea class="zw-input" rows="1" aria-label="Nachricht schreiben" maxlength="4000" autocomplete="off" autocapitalize="sentences" enterkeyhint="send"></textarea>
         <button class="zw-send zw-send-idle" type="submit" aria-label="Senden"></button>
       </div>
     </form>
@@ -130,6 +146,11 @@ const LAUNCHER_ICONS: Record<WidgetLauncherIcon, string[]> = {
 const ICON_CLOSE = ['M18 6 6 18', 'M6 6l12 12'];
 const ICON_MINIMIZE = ['m6 9 6 6 6-6'];
 const ICON_SEND = ['M12 19V5', 'M5 12l7-7 7 7'];
+const ICON_DOWN = ['M12 5v14', 'M5 12l7 7 7-7'];
+// message status, as in a messenger: clock while sending, one tick, two ticks
+const ICON_CLOCK = ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M12 7.5V12l3 2'];
+const ICON_TICK = ['M5 12.5l4.5 4.5L19 7.5'];
+const ICON_TICKS = ['M2 12.5l4.5 4.5L16 7.5', 'M11 16l1 1L21.5 7.5'];
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -163,18 +184,45 @@ const RADII: Record<
   round: { panel: '28px', bubble: '22px', field: '999px', pill: '999px' },
 };
 
-const STATUS_META: Record<BubbleState, { text: string; hint: string }> = {
-  sending: { text: 'Wird gesendet …', hint: 'Wird gesendet' },
-  sent: { text: '✓', hint: 'Gesendet' },
-  failed: { text: 'Nicht gesendet', hint: 'Nicht gesendet' },
+const STATUS_META: Record<BubbleState, { icon: string[] | null; text: string; hint: string }> = {
+  sending: { icon: ICON_CLOCK, text: '', hint: 'Wird gesendet' },
+  sent: { icon: ICON_TICK, text: '', hint: 'Gesendet' },
+  read: { icon: ICON_TICKS, text: '', hint: 'Gelesen' },
+  failed: { icon: null, text: 'Nicht gesendet', hint: 'Nicht gesendet — wir versuchen es erneut' },
 };
 
 const timeFormat = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
 
-/** "14:05" for an ISO timestamp (now when absent or unparsable). */
-function formatTime(at?: string): string {
+/** The moment a message was written (now when absent or unparsable). */
+function messageDate(at?: string): Date {
   const date = at ? new Date(at) : new Date();
-  return timeFormat.format(Number.isNaN(date.getTime()) ? new Date() : date);
+  return Number.isNaN(date.getTime()) ? new Date() : date;
+}
+
+/** "14:05" for an ISO timestamp. */
+function formatTime(at?: string): string {
+  return timeFormat.format(messageDate(at));
+}
+
+/** Fills a bubble with message text (see richTokens). */
+function renderMessageText(target: HTMLElement, content: string): void {
+  target.textContent = '';
+  for (const token of richTokens(content)) {
+    if (token.type === 'text') {
+      target.appendChild(document.createTextNode(token.text));
+    } else if (token.type === 'bold') {
+      const strong = document.createElement('strong');
+      strong.textContent = token.text;
+      target.appendChild(strong);
+    } else {
+      const link = document.createElement('a');
+      link.textContent = token.text;
+      link.href = token.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer nofollow';
+      target.appendChild(link);
+    }
+  }
 }
 
 function q<T extends Element>(root: ParentNode, selector: string): T {
@@ -235,6 +283,7 @@ export function createWidgetUi(
   const closeButton = q<HTMLButtonElement>(root, '.zw-close');
   const banner = q<HTMLDivElement>(root, '.zw-banner');
   const messages = q<HTMLDivElement>(root, '.zw-messages');
+  const jumpButton = q<HTMLButtonElement>(root, '.zw-jump');
   const contactBlock = q<HTMLDivElement>(root, '.zw-contact');
   const contactName = q<HTMLInputElement>(root, '.zw-contact-name');
   const contactEmail = q<HTMLInputElement>(root, '.zw-contact-email');
@@ -258,6 +307,7 @@ export function createWidgetUi(
   q<SVGSVGElement>(teaserClose, 'svg').setAttribute('height', '13');
   closeButton.appendChild(svgIcon(ICON_MINIMIZE, undefined, 2.2));
   sendButton.appendChild(svgIcon(ICON_SEND, undefined, 2.4));
+  jumpButton.appendChild(svgIcon(ICON_DOWN, undefined, 2.2));
   title.textContent = theme.title;
   panel.setAttribute('aria-label', theme.title);
   if (theme.subtitle) {
@@ -298,9 +348,98 @@ export function createWidgetUi(
   let unreadCount = 0;
   let typingEl: HTMLDivElement | null = null;
   let chipsEl: HTMLDivElement | null = null;
+  /** Day of the newest message on screen — a new day gets its own label. */
+  let lastDay: string | null = null;
+  /** The visitor's own bubbles, to turn one tick into two once somebody answered. */
+  let outgoing: { state: BubbleState; set(state: BubbleState): void }[] = [];
+  /** The contact card is part of the conversation once it was shown. */
+  let contactShown = false;
+
+  // The chat covers the whole screen on a phone; there the keyboard, the page
+  // behind it and the Enter key all behave differently from a desktop.
+  const phoneQuery = preview ? null : window.matchMedia('(max-width: 480px)');
+  const touchQuery = preview ? null : window.matchMedia('(pointer: coarse)');
+  const isPhone = (): boolean => phoneQuery?.matches === true;
+  const isTouch = (): boolean => touchQuery?.matches === true;
+
+  /** How close to the end counts as "reading the newest messages". */
+  const NEAR_BOTTOM_PX = 96;
+
+  function isNearBottom(): boolean {
+    return messages.scrollHeight - messages.scrollTop - messages.clientHeight <= NEAR_BOTTOM_PX;
+  }
 
   function scrollToBottom(): void {
     messages.scrollTop = messages.scrollHeight;
+    jumpButton.hidden = true;
+  }
+
+  /**
+   * After something was added to the list: follow it when the visitor is at the
+   * end anyway (or wrote it themselves) — but never pull somebody away who
+   * scrolled up to read. They get a small "new message" button instead.
+   */
+  function settleScroll(wasNearBottom: boolean, own: boolean): void {
+    if (own || wasNearBottom) scrollToBottom();
+    else jumpButton.hidden = false;
+  }
+
+  /** A centered label when the message belongs to another day than the one above it. */
+  function ensureDay(at?: string): void {
+    const date = messageDate(at);
+    const key = dayKey(date);
+    if (key === lastDay) return;
+    lastDay = key;
+    const label = document.createElement('div');
+    label.className = 'zw-day';
+    const text = document.createElement('span');
+    text.textContent = dayLabel(date);
+    label.appendChild(text);
+    messages.appendChild(label);
+  }
+
+  // --- phones: fit the chat to what is visible --------------------------------------
+  // A fixed full-screen box does not shrink when the on-screen keyboard opens:
+  // the browser scrolls the page instead, the header slides out of view and
+  // after sending the screen can be left half empty. So while the chat is open
+  // on a phone it follows window.visualViewport (the part of the page that is
+  // really visible) and the page behind it stops scrolling.
+  const viewport = preview ? null : (window.visualViewport ?? null);
+  let unlockPage: (() => void) | null = null;
+
+  function refit(): void {
+    if (!viewport || !isOpen() || !isPhone()) {
+      root.classList.remove('zw-fit');
+      return;
+    }
+    // a pinch-zoomed page reports a tiny viewport — keep the last good fit
+    if (viewport.scale && Math.abs(viewport.scale - 1) > 0.01) return;
+    const stick = isNearBottom();
+    root.style.setProperty('--zw-vh', `${Math.round(viewport.height)}px`);
+    root.style.setProperty('--zw-vt', `${Math.round(viewport.offsetTop)}px`);
+    root.classList.add('zw-fit');
+    if (stick) scrollToBottom();
+  }
+
+  function lockPage(): void {
+    if (unlockPage || !isPhone()) return;
+    const html = document.documentElement;
+    const body = document.body;
+    const before = { html: html.style.overflow, body: body.style.overflow };
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    unlockPage = () => {
+      html.style.overflow = before.html;
+      body.style.overflow = before.body;
+      unlockPage = null;
+    };
+  }
+
+  function syncPhoneMode(): void {
+    if (preview) return;
+    if (isOpen() && isPhone()) lockPage();
+    else unlockPage?.();
+    refit();
   }
 
   /** The quick replies belong to the untouched greeting — any real message removes them. */
@@ -402,8 +541,11 @@ export function createWidgetUi(
     launcher.setAttribute('aria-label', 'Chat schließen');
     unreadCount = 0;
     updateUnreadBadge();
+    syncPhoneMode();
     scrollToBottom();
-    if (!preview) input.focus();
+    // On a phone the keyboard would cover half of the conversation right away —
+    // there the visitor taps the field when they want to write.
+    if (!preview && !isPhone()) input.focus();
   }
 
   function close(): void {
@@ -411,12 +553,36 @@ export function createWidgetUi(
     root.classList.remove('zw-open');
     launcher.setAttribute('aria-expanded', 'false');
     launcher.setAttribute('aria-label', 'Chat öffnen');
+    syncPhoneMode();
     if (!preview) launcher.focus();
   }
 
   function autoResizeInput(): void {
     input.style.height = 'auto';
     input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
+  }
+
+  // The contact question is a card IN the conversation (below the answer it
+  // follows), not a block that takes room from the messages while somebody is
+  // typing on a small screen.
+  function showContactCard(): void {
+    contactShown = true;
+    const top = messages.scrollTop;
+    const above = messages.lastElementChild === typingEl ? typingEl?.previousElementSibling : messages.lastElementChild;
+    contactBlock.hidden = false;
+    messages.appendChild(contactBlock);
+    if (typingEl) messages.appendChild(typingEl);
+    // The answer above the card is what the visitor is reading right now: the
+    // card comes into view only as far as that answer keeps its first line —
+    // on a phone with the keyboard up it simply waits below.
+    const room = above instanceof HTMLElement ? above.offsetTop - top - 8 : 0;
+    messages.scrollTop = top + Math.max(0, Math.min(room, contactBlock.offsetHeight + 16));
+  }
+
+  function hideContactCard(): void {
+    contactShown = false;
+    contactBlock.hidden = true;
+    contactBlock.remove();
   }
 
   async function handleContactSave(): Promise<void> {
@@ -429,7 +595,7 @@ export function createWidgetUi(
         contactError.textContent = error;
         contactError.hidden = false;
       } else {
-        contactBlock.hidden = true;
+        hideContactCard();
       }
     } finally {
       contactSave.disabled = false;
@@ -456,11 +622,58 @@ export function createWidgetUi(
     updateSendState();
   });
   input.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      composer.requestSubmit();
-    }
+    // Enter sends — with a keyboard. On a touch screen it starts a new line, as
+    // in a messenger, and the button sends. Never while an input method is
+    // still composing a character (Japanese, Chinese, accents on some layouts).
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+    if (isTouch()) return;
+    event.preventDefault();
+    composer.requestSubmit();
   });
+  // Tapping "send" must not take the focus out of the field: the keyboard would
+  // close and open again with every message.
+  sendButton.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+  });
+  input.addEventListener('focus', () => {
+    // the keyboard comes up a moment later; the viewport events refit, this
+    // covers browsers that do not send them
+    window.setTimeout(refit, 300);
+  });
+  jumpButton.addEventListener('click', scrollToBottom);
+  messages.addEventListener(
+    'scroll',
+    () => {
+      if (isNearBottom()) jumpButton.hidden = true;
+    },
+    { passive: true }
+  );
+  if (viewport) {
+    viewport.addEventListener('resize', refit);
+    viewport.addEventListener('scroll', refit);
+  }
+  phoneQuery?.addEventListener('change', syncPhoneMode);
+  if (!preview) {
+    // leaving the page with the chat open must not leave it unscrollable (bfcache)
+    window.addEventListener('pagehide', () => unlockPage?.());
+    window.addEventListener('pageshow', syncPhoneMode);
+  }
+  // What is typed in the chat stays in the chat: the page around it gets no key
+  // events from here. Many sites have keys of their own (a search on "/", a
+  // gallery on the arrow keys, Escape, Enter) and cannot tell that somebody is
+  // writing — seen from outside, the event comes from the widget's container,
+  // not from a text field. The widget's own handlers have run by the time the
+  // event reaches the root.
+  for (const type of ['keydown', 'keypress', 'keyup'] as const) {
+    root.addEventListener(type, (event) => {
+      event.stopPropagation();
+    });
+  }
+  if (touchQuery) {
+    const hint = (): void => input.setAttribute('enterkeyhint', isTouch() ? 'enter' : 'send');
+    hint();
+    touchQuery.addEventListener('change', hint);
+  }
 
   composer.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -474,8 +687,8 @@ export function createWidgetUi(
 
   contactSkip.addEventListener('click', () => {
     callbacks.onContactSkip();
-    contactBlock.hidden = true;
-    if (!preview) input.focus();
+    hideContactCard();
+    if (!preview && !isPhone()) input.focus();
   });
   contactSave.addEventListener('click', () => {
     void handleContactSave();
@@ -491,16 +704,22 @@ export function createWidgetUi(
       banner.hidden = !visible;
     },
     addAgentMessage(content: string, messageOptions?: { notify?: boolean; at?: string }): void {
+      const wasNearBottom = isNearBottom();
       hideTyping(); // the reply replaces the dots
       removeChips();
+      ensureDay(messageOptions?.at);
       const { wrap, meta } = item('in');
       const bubble = document.createElement('div');
       bubble.className = 'zw-msg zw-msg-in';
-      bubble.textContent = content;
+      renderMessageText(bubble, content);
       meta.textContent = formatTime(messageOptions?.at);
       wrap.append(bubble, meta);
       messages.appendChild(wrap);
-      scrollToBottom();
+      // an answer means what was written before it has been read
+      for (const own of outgoing) {
+        if (own.state === 'sent') own.set('read');
+      }
+      settleScroll(wasNearBottom, false);
       if (messageOptions?.notify !== false && !isOpen()) {
         unreadCount += 1;
         updateUnreadBadge();
@@ -512,6 +731,7 @@ export function createWidgetUi(
     // message text — so nothing a customer or a knowledge-base file contains can
     // steer it. The endpoint additionally only ever returns raster image types.
     addAgentImage(url: string, alt: string): void {
+      const wasNearBottom = isNearBottom();
       hideTyping();
       const { wrap } = item('in');
       const bubble = document.createElement('div');
@@ -520,53 +740,73 @@ export function createWidgetUi(
       img.src = url;
       img.alt = alt;
       img.loading = 'lazy';
+      // the picture has no height until it is loaded — follow it then, too
+      img.addEventListener('load', () => {
+        if (wasNearBottom) scrollToBottom();
+      });
       bubble.appendChild(img);
       wrap.appendChild(bubble);
       messages.appendChild(wrap);
       if (typingEl) messages.appendChild(typingEl);
-      scrollToBottom();
+      settleScroll(wasNearBottom, false);
     },
     addContactMessage(content: string, at?: string): BubbleHandle {
       removeChips();
+      ensureDay(at);
       const { wrap, meta } = item('out');
       const bubble = document.createElement('div');
       bubble.className = 'zw-msg zw-msg-out';
-      bubble.textContent = content;
+      renderMessageText(bubble, content);
       const time = document.createElement('span');
       time.textContent = formatTime(at);
       const status = document.createElement('span');
+      status.className = 'zw-status';
       meta.append(time, status);
       wrap.append(bubble, meta);
       messages.appendChild(wrap);
       if (typingEl) messages.appendChild(typingEl); // keep the dots below the newest message
       scrollToBottom();
-      const handle: BubbleHandle = {
-        setState(state: BubbleState): void {
+      const entry = {
+        state: 'sending' as BubbleState,
+        set(state: BubbleState): void {
+          entry.state = state;
           const info = STATUS_META[state];
           status.textContent = info.text;
+          if (info.icon) status.appendChild(svgIcon(info.icon, undefined, 2.4));
           status.title = info.hint;
+          status.setAttribute('aria-label', info.hint);
           status.classList.toggle('zw-status-failed', state === 'failed');
-          // while sending or failed the status says more than the clock
-          time.hidden = state !== 'sent';
+          status.classList.toggle('zw-status-read', state === 'read');
+          // a message that did not go out says so instead of showing a time
+          time.hidden = state === 'failed';
         },
       };
-      handle.setState('sending');
-      return handle;
+      outgoing.push(entry);
+      entry.set('sending');
+      return { setState: (state: BubbleState) => entry.set(state) };
     },
     resetMessages(): void {
       typingEl = null; // elements are removed with the rest of the list below
       chipsEl = null;
+      lastDay = null;
+      outgoing = [];
+      // the contact card went with the list; whoever rebuilds the conversation
+      // asks for it again where it belongs (showContactPrompt)
+      contactShown = false;
+      contactBlock.hidden = true;
       messages.textContent = '';
+      jumpButton.hidden = true;
       renderGreeting();
     },
     showContactPrompt(): void {
-      contactBlock.hidden = false;
+      if (!contactShown) showContactCard();
     },
     hideContactPrompt(): void {
-      contactBlock.hidden = true;
+      hideContactCard();
     },
     showTyping,
     hideTyping,
+    refit,
     showTeaser(): void {
       if (!theme.teaser || !theme.teaserText || isOpen()) return;
       teaser.hidden = false;

@@ -44,6 +44,15 @@ export class RealtimeConnection {
     private readonly onReply: ReplyHandler
   ) {}
 
+  /**
+   * True while replies can arrive live. False before the first join, while the
+   * socket reconnects, and on networks that block websockets altogether — the
+   * widget then asks for the history instead (main.ts, syncReplies).
+   */
+  isLive(): boolean {
+    return this.channel?.state === 'joined';
+  }
+
   subscribe(topic: string): void {
     if (!this.client) {
       this.client = new RealtimeClient(realtimeEndpoint(this.config.url), {

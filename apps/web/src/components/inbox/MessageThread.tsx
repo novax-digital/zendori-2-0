@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { INLINE_RENDERABLE_MIMES } from '@zendori/core';
 import type { SenderType } from '@zendori/core';
 import type { MessageWithAttachments } from '@/lib/inbox/types';
@@ -64,13 +65,18 @@ function formatTimestamp(iso: string): string {
 export default function MessageThread({
   messages,
   emptyText = 'Noch keine Nachrichten in dieser Konversation.',
+  pending,
 }: {
   messages: MessageWithAttachments[];
   emptyText?: string;
+  /** Inbox only: the replies being sent right now (<PendingReplies />) — newer
+   *  than every saved message, so they come first in this reversed column. */
+  pending?: ReactNode;
 }) {
   const newestFirst = [...messages].reverse();
   return (
     <div className="inbox-messages">
+      {pending}
       {newestFirst.length === 0 ? (
         <p className="inbox-messages-empty">{emptyText}</p>
       ) : (

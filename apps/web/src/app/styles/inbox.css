@@ -274,6 +274,11 @@
   font-weight: 600;
   color: var(--danger);
 }
+/* a reply on its way to the server (ReplyOutbox): already in the thread, a
+   shade lighter until the saved message takes its place */
+.inbox-msg--sending .inbox-msg-bubble {
+  opacity: 0.6;
+}
 .inbox-attachments {
   display: flex;
   flex-direction: column;
@@ -446,6 +451,17 @@
 }
 .inbox-composer-bar .btn {
   margin-left: auto;
+}
+/* chat and WhatsApp: how Enter behaves */
+.inbox-composer-hint {
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
+}
+@media (pointer: coarse) {
+  /* on a touch keyboard Enter always starts a new line */
+  .inbox-composer-hint {
+    display: none;
+  }
 }
 
 /* --- context column: sections separated by lines --------------------------- */

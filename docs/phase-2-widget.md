@@ -81,6 +81,11 @@ Optionen, rechts das **echte Widget** in einer Vorschau (derselbe Code wie auf d
 Farbe, Titel und Begrüßung und läuft weiter. Bestehende Kanäle bekommen das neue Aussehen mit ihrer
 bisherigen Farbe, ohne dass jemand speichern muss.
 
+## Härtung 2026-11-30
+
+Handy-Tastatur, Status-Haken, Tagestrenner, Kontaktkarte im Verlauf, Nachholen verpasster Antworten,
+Tasten bleiben im Chat — beschrieben in docs/chat-messenger.md (dort auch die Testschritte fürs Handy).
+
 ## Build
 
 `apps/web/src/widget/*.ts` → esbuild (`scripts/build-embeds.mjs`) → `public/widget.js` (~95 kB minified, IIFE, kein Framework). Läuft automatisch via `predev`/`prebuild`; das Artefakt ist gitignored.
