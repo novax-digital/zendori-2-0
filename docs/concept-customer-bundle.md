@@ -4,9 +4,9 @@ Owner-Auftrag 2026-12-02: „ja plane das automatische Kunden Bundle“, danach 
 Empfehlungen unten). Vorgeschichte: docs/phase-9-voice.md, „Nummernarten, Kosten im Dialog,
 eigene Vorwahl“.
 
-Stand: **17a live** (Unterlagen sammeln, Entscheidung von Hand, Kauf mit dem Kunden-Bundle).
-Migration **0053 eingespielt am 02.12.2026** (Probelauf in Produktion mit Rollback: 18 Prüfungen;
-echt: 8 Prüfungen; über die API geprüft). 17b (Automatik bei Twilio) folgt nach „weiter“.
+Stand: **17a live** seit 02.12.2026 (Migration 0053 eingespielt). **17b live** seit 02.12.2026: der
+Worker legt das Bündel selbst bei Twilio an und verfolgt die Prüfung (Migration **0054
+eingespielt**; Probelauf in Produktion 8 Prüfungen, echt 6, über die API geprüft).
 
 ## Worum es geht
 
@@ -216,8 +216,79 @@ alter table public.phone_numbers add column bundle_id uuid references public.num
 Worker `customerBundleFor()` in `apps/worker/src/numbers/provision.ts`. Vor der Migration
 verhält sich alles wie vorher (keine Nachweis-Anzeige, der Worker liest ohne `bundle_id`).
 
-**Für 17b offen:** Bundle automatisch bei Twilio anlegen und verfolgen; Aufräumen nach 30 Tagen
-(auch Uploads, die nie eingereicht wurden, unter `<org>/uploads/`); Mails an den Kunden.
+## Gebaut in 17b
+
+**Worker** (`apps/worker/src/numbers/bundle-runner.ts`, alle 15 Sekunden):
+
+1. Ein eingereichter Nachweis (`submitted`) wird übernommen (`building`) und bei Twilio
+   aufgebaut: Adresse → Endnutzer → Dokument(e) mit Datei → Bündel → Zuordnungen → Vorprüfung.
+   Jeder Schritt speichert seine Twilio-Kennung sofort; nach einem Absturz geht es dort weiter,
+   das Bündel wird über seinen Namen `zendori-nb-<id>` wiedergefunden.
+2. **Vorprüfung `compliant`** → einreichen → `in_review`. **`noncompliant`** oder eine Adresse,
+   die Twilio nicht annimmt → `needs_changes` mit dem Grund (Twilio schreibt Englisch; vorne
+   steht ein deutscher Satz). Der Twilio-Entwurf wird dann gelöscht.
+3. `in_review` wird alle 30 Minuten abgefragt: `twilio-approved` → `approved`,
+   `twilio-rejected` → `rejected` mit den Gründen, die Twilio nennt (sonst ein allgemeiner
+   Hinweis). Unsere Kopie der Dokumente wird mit jedem dieser Ergebnisse gelöscht.
+4. Technischer Fehler → `failed` mit der Meldung; der Betreiber drückt „Erneut versuchen“.
+5. **Mails** (Migration 0054): bei `needs_changes`/`rejected` an die Person, die eingereicht
+   hat (mit Link zurück in „Unterlagen einreichen“); wenn eine beantragte Nummer aktiv ist, an
+   die Person, die sie beantragt hat (mit Link zum Telefon-Kanal). Jede Mail wird vor dem Senden
+   vermerkt: Sie kann verloren gehen, kommt aber nie doppelt.
+6. **Einmal am Tag** werden Dokumente gelöscht, die älter als 30 Tage sind, und Uploads, die
+   nie eingereicht wurden, nach einem Tag.
+
+Ohne `TWILIO_ACCOUNT_SID`/`TWILIO_AUTH_TOKEN` baut der Worker nichts; eingereichte Nachweise
+warten, und der Betreiber kann weiter von Hand eintragen. Twilios eigene Statusmails zum Bündel
+gehen an `TWILIO_BUNDLE_EMAIL` (optional, sonst die Adresse unseres eigenen Bündels).
+
+**Betreiber:** Der Bestell-Dialog zeigt den Stand („Der Worker legt das Bündel gleich an“,
+„liegt bei Twilio zur Prüfung, eingereicht am …“, „technischer Fehler“ mit „Erneut
+versuchen“). Das Eintragen von Hand liegt hinter „Ergebnis von Hand eintragen“ — für Fälle, die
+in der Twilio-Konsole entschieden wurden.
+
+**Kunde:** wie in 17a; mehrzeilige Gründe stehen Zeile für Zeile da.
+
+## Testanleitung 17b
+
+Voraussetzung: 0054 eingespielt, Worker auf dem neuen Stand.
+
+1. Als Kunde eine Festnetznummer mit `030` beantragen und Unterlagen einreichen (wie 17a,
+   Schritte 1–5).
+2. Als Admin den Bestell-Dialog öffnen. **Erwartet:** innerhalb einer Minute „Nachweis für 030
+   liegt bei Twilio zur Prüfung“ mit Datum und Bundle-ID — oder „Vorprüfung bemängelt“ mit
+   Twilios Grund. ⚠️ Mit echten Unterlagen prüft Twilio wirklich; mit Fantasie-Daten lehnt
+   Twilio ab, und eine Mail an die einreichende Adresse geht raus.
+3. Nach Twilios Entscheidung (meist einige Werktage). **Erwartet:** freigegeben → „Nachweis
+   freigegeben“, dann „Kostenpflichtig bestellen“ (der Worker kauft mit dem Kunden-Bündel); nach
+   dem Einrichten bekommt die beantragende Person die Mail „Ihre Telefonnummer … ist
+   eingerichtet“. Abgelehnt → der Kunde bekommt die Mail mit dem Grund und sieht „Nachweis
+   abgelehnt“.
+4. Twilio nicht erreichbar (z. B. Worker ohne Twilio-Zugang). **Erwartet:** der Nachweis
+   bleibt „eingereicht“; von Hand eintragen geht weiter.
+
+## Geprüft (17b)
+
+- **Gegen das echte Twilio** (02.12.2026) mit einem Test-Bündel (`IsTest=true`, erfundene
+  „Zendori Testfirma GmbH“ an unserer Hannoveraner Adresse, leeres PDF): Adresse, Endnutzer,
+  Datei-Upload, Bündel, Zuordnungen, Vorprüfung `compliant`, Einreichen — Twilio lehnte sofort
+  automatisch ab, der Worker trug „abgelehnt“ mit dem allgemeinen Hinweis ein (Twilio nennt bei
+  Test-Bündeln keinen Grund). Danach gelöscht: Bündel, Endnutzer, Adresse. **Das Test-Dokument
+  ließ sich nicht löschen** (Twilio 21646: Dokumente im Status „pending-review“ sind nicht
+  löschbar); es liegt als `zendori-nb-livetest-…` im Konto und kann später in der Konsole
+  gelöscht werden.
+- Erkenntnis daraus: Die Vorprüfung prüft nur, ob die Felder und Dokumentarten da sind, nicht
+  den Inhalt des Dokuments.
+- **Worker-Tests** (`apps/worker/test/customer-bundle.test.ts`, 18): Reihenfolge der Schritte,
+  Dokumentarten je Nachweis, Fortsetzen nach Fehler ohne Doppeltes, Wiederfinden des Bündels
+  über den Namen, Vorprüfung bemängelt, Adresse abgelehnt vs. Serverfehler, Dokumente weg, von
+  Hand entschieden gewinnt, Prüfergebnis freigegeben/abgelehnt/wartet, Gründe, Upload als
+  Multipart, keine Zugangsdaten in Fehlern, Mails (vorher vermerkt, nie doppelt, ohne Absender
+  nichts), Aufräum-Alter.
+- **Browser** gegen Attrappen (Entwicklungs-Modus und Produktions-Build): Zustände im
+  Bestell-Dialog, „Erneut versuchen“, mehrzeiliger Grund beim Kunden, Eintragen von Hand.
+- **Nicht geprüft:** eine echte Freigabe durch Twilio (braucht echte Unterlagen eines Kunden),
+  die Mails in echten Postfächern.
 
 ## Testanleitung 17a
 

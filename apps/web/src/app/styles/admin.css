@@ -53,3 +53,19 @@ tr.pricing-group th {
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
+
+.bp-problem {
+  white-space: pre-line;
+}
+.bp-manual {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.bp-manual > summary {
+  cursor: pointer;
+  font-size: var(--fs-small);
+  color: var(--text-muted);
+}
+.bp-manual[open] > summary {
+  margin-bottom: 12px;
+}

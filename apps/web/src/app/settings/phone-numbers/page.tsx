@@ -279,7 +279,7 @@ export default async function PhoneNumbersPage({
                                 {PROOF_STATE_LABELS[proof.state]}
                               </Badge>
                               {proof.problem ? (
-                                <span className="cell-sub">{proof.problem}</span>
+                                <span className="cell-sub pn-problem">{proof.problem}</span>
                               ) : null}
                             </div>
                           ) : null}
@@ -452,7 +452,9 @@ export default async function PhoneNumbersPage({
           >
             {documentsProof.state === 'changes' ? (
               <Callout tone="warn" title="Der letzte Nachweis wurde abgelehnt">
-                {documentsProof.problem ?? 'Bitte reiche die Unterlagen noch einmal ein.'}
+                <span className="pn-problem">
+                  {documentsProof.problem ?? 'Bitte reiche die Unterlagen noch einmal ein.'}
+                </span>
               </Callout>
             ) : null}
             <NumberDocumentsForm

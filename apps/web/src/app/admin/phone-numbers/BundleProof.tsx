@@ -1,5 +1,5 @@
 import {
-  BUNDLE_DOCUMENT_FILES,
+  BUNDLE_DOCUMENT_FILE_NAMES,
   BUNDLE_DOCUMENT_KIND_LABELS,
   OPERATOR_LOCAL_AREA,
   type BundleDocumentKind,
@@ -10,14 +10,14 @@ import Callout from '@/components/ui/Callout';
 import { Field } from '@/components/ui/Field';
 import { Property, PropertyList } from '@/components/ui/Layout';
 import AdminForm from './AdminForm';
-import { decideNumberBundle } from './actions';
+import { decideNumberBundle, retryNumberBundle } from './actions';
 
 // The customer's proof for a landline number with their own area code, in the
-// order drawer of Admin → Telefonnummern (Phase 17a,
-// docs/concept-customer-bundle.md). In 17a the operator builds the Twilio
-// bundle by hand from what is shown here (Twilio console → Regulatory
-// Compliance → Bundles → "Germany: Local - Business") and records the result:
-// the bundle SID when Twilio approved it, or the reason when it rejected it.
+// order drawer of Admin → Telefonnummern (Phase 17, docs/concept-customer-bundle.md).
+// Since 17b the worker builds the Twilio bundle, lets Twilio pre-check it,
+// submits it and follows the review; this panel shows where it stands, offers
+// "Erneut versuchen" after a technical failure, and keeps recording Twilio's
+// decision by hand as a fallback (e.g. a bundle handled in the Twilio console).
 
 export interface AdminBundle {
   id: string;
@@ -38,7 +38,18 @@ export interface AdminBundle {
   twilio_bundle_sid: string | null;
   problem: string | null;
   created_at: string;
+  submitted_at: string | null;
+  last_error: string | null;
 }
+
+const when = (iso: string | null): string =>
+  iso
+    ? new Intl.DateTimeFormat('de-DE', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+        timeZone: 'Europe/Berlin',
+      }).format(new Date(iso))
+    : '—';
 
 export default function BundleProof({
   phoneNumberId,
@@ -71,20 +82,52 @@ export default function BundleProof({
   }
   if (bundle.status === 'rejected' || bundle.status === 'needs_changes') {
     return (
-      <Callout tone="warn" title="Nachweis abgelehnt — wartet auf neue Unterlagen">
-        {bundle.problem ?? 'Ohne Begründung.'}
+      <Callout
+        tone="warn"
+        title={
+          bundle.status === 'needs_changes'
+            ? 'Vorprüfung bemängelt — wartet auf neue Unterlagen'
+            : 'Nachweis abgelehnt — wartet auf neue Unterlagen'
+        }
+      >
+        <span className="bp-problem">{bundle.problem ?? 'Ohne Begründung.'}</span>
       </Callout>
     );
   }
 
-  const files = BUNDLE_DOCUMENT_FILES[bundle.document_kind];
+  const files = BUNDLE_DOCUMENT_FILE_NAMES[bundle.document_kind];
+  const state =
+    bundle.status === 'in_review' ? (
+      <Callout title={`Nachweis für 0${areaCode} liegt bei Twilio zur Prüfung`}>
+        Eingereicht am {when(bundle.submitted_at)} als{' '}
+        <span className="mono">{bundle.twilio_bundle_sid}</span>. Zendori fragt alle 30 Minuten nach
+        und trägt das Ergebnis selbst ein.
+        {bundle.last_error ? ` Letzte Abfrage fehlgeschlagen: ${bundle.last_error}` : ''}
+      </Callout>
+    ) : bundle.status === 'failed' ? (
+      <Callout tone="danger" title="Twilio-Bündel: technischer Fehler">
+        {bundle.last_error ?? 'Ohne Meldung.'} Bereits Angelegtes wird beim nächsten Versuch
+        übernommen.
+      </Callout>
+    ) : (
+      <Callout title={`Nachweis für 0${areaCode} eingereicht`}>
+        {bundle.status === 'building'
+          ? 'Der Worker legt das Bündel gerade bei Twilio an …'
+          : 'Der Worker legt das Bündel gleich bei Twilio an, lässt es vorprüfen und reicht es ein.'}
+      </Callout>
+    );
   return (
     <div className="stack bp-proof">
-      <Callout title={`Nachweis für 0${areaCode} eingereicht`}>
-        Mit diesen Angaben in der Twilio-Konsole ein Bundle „Germany: Local - Business“ anlegen
-        (Endnutzer, Adresse, Dokument) und einreichen. Wenn Twilio entschieden hat, das Ergebnis
-        hier eintragen; die Unterlagen werden danach gelöscht.
-      </Callout>
+      {state}
+      {bundle.status === 'failed' ? (
+        <AdminForm action={retryNumberBundle}>
+          <input type="hidden" name="bundleId" value={bundle.id} />
+          <input type="hidden" name="phoneNumberId" value={phoneNumberId} />
+          <Button type="submit" size="sm" variant="primary">
+            Erneut versuchen
+          </Button>
+        </AdminForm>
+      ) : null}
       <PropertyList>
         <Property label="Firma">{bundle.business_name}</Property>
         <Property label="Registernummer">{bundle.registration_number}</Property>
@@ -116,48 +159,51 @@ export default function BundleProof({
           )}
         </ul>
       )}
-      <AdminForm action={decideNumberBundle} className="stack bp-decide">
-        <input type="hidden" name="decision" value="approve" />
-        <input type="hidden" name="bundleId" value={bundle.id} />
-        <input type="hidden" name="phoneNumberId" value={phoneNumberId} />
-        <Field
-          label="Twilio hat freigegeben: Bundle-SID"
-          htmlFor="bp-sid"
-          help="Aus der Twilio-Konsole, beginnt mit BU."
-        >
-          <input
-            id="bp-sid"
-            name="bundleSid"
-            type="text"
-            className="mono"
-            maxLength={34}
-            placeholder="BU…"
-            autoComplete="off"
-          />
-        </Field>
-        <div>
-          <Button type="submit" size="sm">
-            Als freigegeben eintragen
-          </Button>
-        </div>
-      </AdminForm>
-      <AdminForm action={decideNumberBundle} className="stack bp-decide">
-        <input type="hidden" name="decision" value="reject" />
-        <input type="hidden" name="bundleId" value={bundle.id} />
-        <input type="hidden" name="phoneNumberId" value={phoneNumberId} />
-        <Field
-          label="Twilio hat abgelehnt: Grund für den Kunden"
-          htmlFor="bp-reason"
-          help="So formulieren, dass der Kunde weiß, was er ändern muss."
-        >
-          <textarea id="bp-reason" name="reason" rows={3} maxLength={1000} />
-        </Field>
-        <div>
-          <Button type="submit" size="sm">
-            Als abgelehnt eintragen
-          </Button>
-        </div>
-      </AdminForm>
+      <details className="bp-manual">
+        <summary>Ergebnis von Hand eintragen (z. B. in der Twilio-Konsole entschieden)</summary>
+        <AdminForm action={decideNumberBundle} className="stack bp-decide">
+          <input type="hidden" name="decision" value="approve" />
+          <input type="hidden" name="bundleId" value={bundle.id} />
+          <input type="hidden" name="phoneNumberId" value={phoneNumberId} />
+          <Field
+            label="Twilio hat freigegeben: Bundle-SID"
+            htmlFor="bp-sid"
+            help="Aus der Twilio-Konsole, beginnt mit BU."
+          >
+            <input
+              id="bp-sid"
+              name="bundleSid"
+              type="text"
+              className="mono"
+              maxLength={34}
+              placeholder="BU…"
+              autoComplete="off"
+            />
+          </Field>
+          <div>
+            <Button type="submit" size="sm">
+              Als freigegeben eintragen
+            </Button>
+          </div>
+        </AdminForm>
+        <AdminForm action={decideNumberBundle} className="stack bp-decide">
+          <input type="hidden" name="decision" value="reject" />
+          <input type="hidden" name="bundleId" value={bundle.id} />
+          <input type="hidden" name="phoneNumberId" value={phoneNumberId} />
+          <Field
+            label="Twilio hat abgelehnt: Grund für den Kunden"
+            htmlFor="bp-reason"
+            help="So formulieren, dass der Kunde weiß, was er ändern muss."
+          >
+            <textarea id="bp-reason" name="reason" rows={3} maxLength={1000} />
+          </Field>
+          <div>
+            <Button type="submit" size="sm">
+              Als abgelehnt eintragen
+            </Button>
+          </div>
+        </AdminForm>
+      </details>
     </div>
   );
 }

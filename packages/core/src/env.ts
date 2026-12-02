@@ -39,6 +39,11 @@ export const workerEnvSchema = z.object({
   TWILIO_BUNDLE_SID_NATIONAL: optionalEnv(z.string().min(1)),
   /** Overrides the AddressSid derived from the local bundle (Twilio 21631). */
   TWILIO_ADDRESS_SID_LOCAL: optionalEnv(z.string().min(1)),
+  /**
+   * Customer bundles (Phase 17b): where Twilio sends its status mails about a
+   * customer's bundle. Absent = the address of our own local bundle.
+   */
+  TWILIO_BUNDLE_EMAIL: optionalEnv(z.email()),
   /** Public https app URL — xAI webhook of provisioned numbers, links in mails. */
   APP_URL: optionalEnv(z.string().min(1)),
   /**

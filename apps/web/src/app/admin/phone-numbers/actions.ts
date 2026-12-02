@@ -270,3 +270,31 @@ export async function decideNumberBundle(formData: FormData): Promise<AdminFormR
     ),
   };
 }
+
+/**
+ * "Erneut versuchen" after a technical failure while building a customer's
+ * bundle (Phase 17b): back to the worker, which continues with what Twilio
+ * already has.
+ */
+export async function retryNumberBundle(formData: FormData): Promise<AdminFormResult> {
+  await requirePlatformAdmin();
+  const bundleId = z.uuid().safeParse(formData.get('bundleId'));
+  const phoneNumberId = z.uuid().safeParse(formData.get('phoneNumberId'));
+  if (!bundleId.success || !phoneNumberId.success) return { error: 'Ungültige Anfrage.' };
+  const supabase = createSupabaseAdminClient();
+  if (!supabase) return { error: NO_SERVICE_ROLE };
+  const { data, error } = await supabase
+    .from('number_bundles')
+    .update({ status: 'submitted', last_error: null, started_at: null })
+    .eq('id', bundleId.data)
+    .eq('status', 'failed')
+    .select('id');
+  if (error) return { error: 'Der Neustart ließ sich nicht speichern.' };
+  if (!data || data.length === 0) return { error: 'Der Nachweis ist nicht (mehr) fehlgeschlagen.' };
+  return {
+    go: pageUrl(
+      { notice: 'Wird erneut versucht – bereits Angelegtes wird übernommen.' },
+      phoneNumberId.data
+    ),
+  };
+}

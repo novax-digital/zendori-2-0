@@ -210,3 +210,8 @@
 .nd-consent {
   align-items: flex-start;
 }
+
+/* a reason from Twilio can have several lines */
+.pn-problem {
+  white-space: pre-line;
+}

@@ -25,6 +25,7 @@ import {
 import { startVoiceDispatch } from './voice/dispatch.js';
 import { startDemoRunner } from './demo/runner.js';
 import { startNumberProvisioner } from './numbers/runner.js';
+import { startBundleRunner } from './numbers/bundle-runner.js';
 import {
   POST_CALL_QUEUE,
   POST_CALL_RETRY_LIMIT,
@@ -565,6 +566,8 @@ async function main(): Promise<void> {
   const demo = startDemoRunner(logger);
   // Number provisioning (0033): admin-approved phone_numbers rows → Twilio/xAI.
   const numbers = startNumberProvisioner(logger);
+  // Customer bundles (0053/0054): own area code — build at Twilio, follow the review, mails.
+  const bundles = startBundleRunner(logger);
 
   // initial heartbeat so the container reports healthy right after boot
   await writeHeartbeat();
@@ -588,6 +591,11 @@ async function main(): Promise<void> {
         .stop()
         .catch((err: unknown) =>
           logger.error({ err: toErrorInfo(err) }, 'error during number provisioner stop')
+        ),
+      bundles
+        .stop()
+        .catch((err: unknown) =>
+          logger.error({ err: toErrorInfo(err) }, 'error during customer bundle runner stop')
         ),
     ])
       .then(() => boss.stop())

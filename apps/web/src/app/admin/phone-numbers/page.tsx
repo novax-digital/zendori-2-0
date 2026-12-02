@@ -58,7 +58,7 @@ type NumberRow = {
 };
 
 const BUNDLE_COLUMNS =
-  'id, status, area_code, business_name, registration_number, website, rep_first_name, rep_last_name, rep_email, street, postal_code, city, region, document_kind, document_paths, documents_deleted_at, twilio_bundle_sid, problem, created_at';
+  'id, status, area_code, business_name, registration_number, website, rep_first_name, rep_last_name, rep_email, street, postal_code, city, region, document_kind, document_paths, documents_deleted_at, twilio_bundle_sid, problem, created_at, submitted_at, last_error';
 type BundleRow = AdminBundle & { document_paths: string[] };
 
 const BASE_FIELDS =

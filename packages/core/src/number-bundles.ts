@@ -100,6 +100,12 @@ export const BUNDLE_DOCUMENT_FILES: Record<BundleDocumentKind, string[]> = {
   trade_license: ['Gewerbeanmeldung', 'Bestätigung des Finanzamts mit deiner Steuernummer'],
 };
 
+/** The same files by their plain names (the operator's view). */
+export const BUNDLE_DOCUMENT_FILE_NAMES: Record<BundleDocumentKind, string[]> = {
+  register_excerpt: ['Handelsregisterauszug'],
+  trade_license: ['Gewerbeanmeldung', 'Bestätigung des Finanzamts'],
+};
+
 export const BUNDLE_DOCUMENT_KIND_LABELS: Record<BundleDocumentKind, string> = {
   register_excerpt: 'Handelsregisterauszug',
   trade_license: 'Gewerbeanmeldung und Bestätigung des Finanzamts',
