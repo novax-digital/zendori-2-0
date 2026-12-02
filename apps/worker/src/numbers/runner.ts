@@ -2,8 +2,10 @@ import type { Logger } from '@zendori/core';
 import { loadWorkerEnv } from '@zendori/core';
 import { getServiceClient, isMissingColumnError, toErrorInfo } from '../db.js';
 import { createTwilioNumbersApi, createXaiNumbersApi } from './api.js';
+import type { BundleFacts } from '@zendori/core';
 import {
   INTERRUPTED_ERROR,
+  customerBundleFor,
   provisionAndRecord,
   resolveProvisionConfig,
   type ProvisionRow,
@@ -24,6 +26,8 @@ const BATCH = 5;
 
 const ROW_FIELDS =
   'id, org_id, number_type, e164, twilio_phone_number_sid, twilio_trunk_sid, xai_phone_number_id, channel_id, channel_name, area_code, provision_attempts';
+/** 0053 — before the migration the rows are read without it. */
+const BUNDLE_FIELD = 'bundle_id';
 
 type ClaimRow = ProvisionRow & { provision_attempts: number };
 
@@ -75,6 +79,32 @@ export function startNumberProvisioner(logger: Logger): NumberProvisionerHandle 
     if (claimError) throw claimError;
     if (!claimed || claimed.length === 0) return;
 
+    // a landline number with the customer's own area code: their approved bundle
+    let customerBundleSid: string | null = null;
+    if (!row.twilio_phone_number_sid) {
+      let bundle: BundleFacts | null = null;
+      if (row.bundle_id) {
+        const { data } = await supabase
+          .from('number_bundles')
+          .select('status, area_code, twilio_bundle_sid')
+          .eq('id', row.bundle_id)
+          .eq('org_id', row.org_id)
+          .maybeSingle();
+        bundle = (data as BundleFacts | null) ?? null;
+      }
+      const choice = customerBundleFor(row, bundle);
+      if (!choice.ok) {
+        await store.updateRow(row.id, {
+          status: 'failed',
+          provision_error: choice.error,
+          provision_started_at: null,
+        });
+        logger.warn({ phoneNumberId: row.id }, 'number provisioning: customer proof missing');
+        return;
+      }
+      customerBundleSid = choice.sid;
+    }
+
     const env = loadWorkerEnv();
     const resolved = resolveProvisionConfig(
       {
@@ -90,7 +120,8 @@ export function startNumberProvisioner(logger: Logger): NumberProvisionerHandle 
         APP_URL: env.APP_URL,
         MASTER_ENCRYPTION_KEY: env.MASTER_ENCRYPTION_KEY,
       },
-      row
+      row,
+      customerBundleSid
     );
     if (!resolved.ok) {
       await store.updateRow(row.id, {
@@ -140,13 +171,17 @@ export function startNumberProvisioner(logger: Logger): NumberProvisionerHandle 
       await recoverInterrupted();
       recovered = true;
     }
-    const { data, error } = await supabase
-      .from('phone_numbers')
-      .select(ROW_FIELDS)
-      .eq('status', 'provisioning')
-      .is('provision_started_at', null)
-      .order('approved_at', { ascending: true, nullsFirst: true })
-      .limit(BATCH);
+    const pending = (fields: string) =>
+      supabase
+        .from('phone_numbers')
+        .select(fields)
+        .eq('status', 'provisioning')
+        .is('provision_started_at', null)
+        .order('approved_at', { ascending: true, nullsFirst: true })
+        .limit(BATCH);
+    let { data, error } = await pending(`${ROW_FIELDS}, ${BUNDLE_FIELD}`);
+    // worker deployed ahead of 0053: no customer bundles yet
+    if (error && isMissingColumnError(error)) ({ data, error } = await pending(ROW_FIELDS));
     if (error) throw error;
     for (const row of (data ?? []) as unknown as ClaimRow[]) {
       if (stopped) return;

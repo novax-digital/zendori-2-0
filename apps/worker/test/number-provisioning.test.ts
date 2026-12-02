@@ -9,6 +9,7 @@ import {
   type XaiNumbersApi,
 } from '../src/numbers/api.js';
 import {
+  customerBundleFor,
   describeProvisionError,
   provisionAndRecord,
   purchaseFriendlyName,
@@ -118,10 +119,15 @@ class FakeTwilio implements TwilioNumbersApi {
     this.incoming.push({ ...bought, friendlyName: params.friendlyName });
     return Promise.resolve(bought);
   }
-  addressSidForBundle() {
-    return Promise.resolve('AD_HANNOVER');
+  addressLookups: string[] = [];
+  addressSidForBundle(bundleSid: string) {
+    this.addressLookups.push(bundleSid);
+    // the address proven in the bundle: ours in Hannover, or the customer's
+    return Promise.resolve(bundleSid === CUSTOMER_BUNDLE ? 'AD_BERLIN' : 'AD_HANNOVER');
   }
 }
+
+const CUSTOMER_BUNDLE = `BU${'c'.repeat(32)}`;
 
 class FakeXai implements XaiNumbersApi {
   registered = new Map<string, string>();
@@ -430,5 +436,82 @@ describe('provider clients', () => {
       .catch((e: unknown) => e);
     expect(String((error as Error).message)).toContain('phoneNumberId, token');
     expect(String((error as Error).message)).not.toContain('tok_value');
+  });
+});
+
+describe("own area code: the customer's bundle (Phase 17a)", () => {
+  const approved = {
+    status: 'approved' as const,
+    area_code: '30',
+    twilio_bundle_sid: CUSTOMER_BUNDLE,
+  };
+  const BUNDLE_ID = '00000000-0000-4000-8000-0000000000cc';
+
+  it('our own area, no area code or a mobile number: our bundle', () => {
+    expect(customerBundleFor(baseRow({ area_code: '511' }), null)).toEqual({ ok: true, sid: null });
+    expect(customerBundleFor(baseRow({ area_code: null }), null)).toEqual({ ok: true, sid: null });
+    expect(customerBundleFor(baseRow({ number_type: 'mobile', area_code: '30' }), null)).toEqual({
+      ok: true,
+      sid: null,
+    });
+  });
+
+  it("another area code: the customer's approved bundle for exactly that area", () => {
+    const row = baseRow({ area_code: '30', bundle_id: BUNDLE_ID });
+    expect(customerBundleFor(row, approved)).toEqual({ ok: true, sid: CUSTOMER_BUNDLE });
+  });
+
+  it('refuses without a proof, an unapproved one or one for another area code', () => {
+    for (const [row, bundle] of [
+      [baseRow({ area_code: '30' }), null],
+      [
+        baseRow({ area_code: '30', bundle_id: BUNDLE_ID }),
+        { ...approved, status: 'in_review' as const },
+      ],
+      [baseRow({ area_code: '89', bundle_id: BUNDLE_ID }), approved],
+    ] as const) {
+      const choice = customerBundleFor(row, bundle);
+      expect(choice.ok).toBe(false);
+      if (!choice.ok) expect(choice.error).toContain('fehlt ein freigegebener Nachweis');
+    }
+  });
+
+  it("config: the customer's bundle needs no bundle variable and never our address override", () => {
+    const env = {
+      TWILIO_ACCOUNT_SID: 'AC1',
+      TWILIO_AUTH_TOKEN: 'tok',
+      TWILIO_VOICE_TRUNK_SID: 'TK1',
+      TWILIO_ADDRESS_SID_LOCAL: 'AD_OVERRIDE_HANNOVER',
+      XAI_API_KEY: 'xai',
+      APP_URL: 'https://app.zendori.ai',
+      MASTER_ENCRYPTION_KEY: MASTER_KEY,
+    };
+    const result = resolveProvisionConfig(env, baseRow({ area_code: '30' }), CUSTOMER_BUNDLE);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.config.bundleSid).toBe(CUSTOMER_BUNDLE);
+      expect(result.config.addressSidOverride).toBeUndefined();
+    }
+    // without the customer's bundle the override stays ours
+    const ours = resolveProvisionConfig({ ...env, TWILIO_BUNDLE_SID_LOCAL: 'BU_L' }, baseRow());
+    expect(ours.ok && ours.config.addressSidOverride).toBe('AD_OVERRIDE_HANNOVER');
+  });
+
+  it("buys a Berlin number with the customer's bundle and the address in it", async () => {
+    const row = baseRow({ area_code: '30', bundle_id: BUNDLE_ID });
+    const { store, twilio, deps } = setup(row);
+    twilio.available = ['+4930123456', '+4951116651692'];
+    const outcome = await provisionAndRecord(store.row, {
+      ...deps,
+      config: { ...CONFIG, bundleSid: CUSTOMER_BUNDLE, addressSidOverride: undefined },
+    });
+    expect(outcome.ok).toBe(true);
+    expect(twilio.searches).toEqual([{ type: 'local', areaCode: '30' }]);
+    expect(twilio.addressLookups).toEqual([CUSTOMER_BUNDLE]);
+    expect(twilio.purchases[0]).toMatchObject({
+      phoneNumber: '+4930123456',
+      bundleSid: CUSTOMER_BUNDLE,
+      addressSid: 'AD_BERLIN',
+    });
   });
 });

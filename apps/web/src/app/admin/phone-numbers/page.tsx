@@ -1,11 +1,13 @@
 import {
-  OPERATOR_LOCAL_AREA,
   ORDERABLE_PHONE_NUMBER_TYPES,
+  PROOF_STATE_LABELS,
   areaCodeFromWish,
-  operatorCoversAreaCode,
+  needsCustomerBundle,
+  proofStateOf,
   type PhoneNumberStatus,
   type PhoneNumberType,
 } from '@zendori/core';
+import { NUMBER_DOCUMENTS_BUCKET } from '@/lib/number-bundles';
 import { requirePlatformAdmin } from '@/lib/admin-auth';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { href } from '@/lib/href';
@@ -22,11 +24,17 @@ import Menu from '@/components/ui/Menu';
 import PageHeader from '@/components/ui/PageHeader';
 import AdminUnavailable from '../_components/AdminUnavailable';
 import { orderPhoneNumber, rejectPhoneNumberRequest, resumePhoneNumber } from './actions';
+import AdminForm from './AdminForm';
+import BundleProof, { type AdminBundle } from './BundleProof';
 
 // Platform-admin view over ALL phone numbers/requests (0016). Fulfilment is
 // automatic since 0033: "Kostenpflichtig bestellen" queues the request and the
 // worker buys the Twilio number, creates the voice channel and registers it at
 // xAI. Failures show the provider error and resume on "Erneut versuchen".
+//
+// A landline number with the customer's own area code (Phase 17a, 0053) needs
+// their proof first: the order drawer shows it (BundleProof), the operator
+// records Twilio's decision, and only an approved proof can be ordered.
 
 type NumberRow = {
   id: string;
@@ -45,7 +53,13 @@ type NumberRow = {
   provision_error?: string | null;
   provision_attempts?: number;
   provision_started_at?: string | null;
+  // 0053
+  bundle_id?: string | null;
 };
+
+const BUNDLE_COLUMNS =
+  'id, status, area_code, business_name, registration_number, website, rep_first_name, rep_last_name, rep_email, street, postal_code, city, region, document_kind, document_paths, documents_deleted_at, twilio_bundle_sid, problem, created_at';
+type BundleRow = AdminBundle & { document_paths: string[] };
 
 const BASE_FIELDS =
   'id, org_id, e164, number_type, status, desired_region, note, channel_id, created_at';
@@ -94,14 +108,35 @@ export default async function AdminPhoneNumbersPage({
   const loadNumbers = (fields: string) =>
     admin.from('phone_numbers').select(fields).order('created_at', { ascending: false });
   const [numbersRes, { data: orgData }] = await Promise.all([
-    loadNumbers(`${BASE_FIELDS}, ${PROVISION_FIELDS}`),
+    loadNumbers(`${BASE_FIELDS}, ${PROVISION_FIELDS}, bundle_id`),
     admin.from('organizations').select('id, name'),
   ]);
-  // Pre-0033 database: show the list without the provisioning columns.
+  // Older databases: without 0053 no proofs; without 0033 no provisioning columns.
   let numberData: unknown = numbersRes.data;
-  const migrationMissing = numbersRes.error?.code === '42703';
-  if (migrationMissing) numberData = (await loadNumbers(BASE_FIELDS)).data;
+  let proofReady = true;
+  let migrationMissing = false;
+  if (numbersRes.error?.code === '42703') {
+    proofReady = false;
+    const withoutProof = await loadNumbers(`${BASE_FIELDS}, ${PROVISION_FIELDS}`);
+    numberData = withoutProof.data;
+    if (withoutProof.error?.code === '42703') {
+      migrationMissing = true;
+      numberData = (await loadNumbers(BASE_FIELDS)).data;
+    }
+  }
   const numbers = (numberData ?? []) as NumberRow[];
+  const bundleIds = numbers.map((n) => n.bundle_id).filter((v): v is string => Boolean(v));
+  const { data: bundleData } =
+    proofReady && bundleIds.length > 0
+      ? await admin.from('number_bundles').select(BUNDLE_COLUMNS).in('id', bundleIds)
+      : { data: [] };
+  const bundles = new Map(((bundleData ?? []) as BundleRow[]).map((b) => [b.id, b]));
+  /** Area code and proof of a request that needs the customer's own bundle; null = it does not. */
+  const proofOf = (n: NumberRow, areaCode: string | null) => {
+    if (!proofReady || !areaCode || !needsCustomerBundle(n.number_type, areaCode)) return null;
+    const bundle = n.bundle_id ? (bundles.get(n.bundle_id) ?? null) : null;
+    return { areaCode, bundle, state: proofStateOf(bundle) };
+  };
   const orgNames = new Map(
     ((orgData ?? []) as { id: string; name: string }[]).map((o) => [o.id, o.name])
   );
@@ -119,6 +154,16 @@ export default async function AdminPhoneNumbersPage({
   const orderAreaCode = ordering
     ? (ordering.area_code ?? areaCodeFromWish(ordering.desired_region))
     : null;
+  const orderProof = ordering ? proofOf(ordering, orderAreaCode) : null;
+  // short-lived links to the documents, for the operator only (service role)
+  let documentLinks: string[] = [];
+  const orderBundle = orderProof?.bundle as BundleRow | null | undefined;
+  if (orderBundle && !orderBundle.documents_deleted_at && orderBundle.document_paths.length > 0) {
+    const { data: signed } = await admin.storage
+      .from(NUMBER_DOCUMENTS_BUCKET)
+      .createSignedUrls(orderBundle.document_paths, 600);
+    documentLinks = (signed ?? []).map((entry) => entry.signedUrl ?? '');
+  }
 
   return (
     <div className="page">
@@ -160,9 +205,14 @@ export default async function AdminPhoneNumbersPage({
                   {open.map((n) => {
                     const bought = Boolean(n.twilio_phone_number_sid);
                     const orderable = !migrationMissing && canOrder(n);
+                    const proof =
+                      n.status === 'requested'
+                        ? proofOf(n, n.area_code ?? areaCodeFromWish(n.desired_region))
+                        : null;
                     const wish = [
                       n.desired_region ? `Wunsch: ${n.desired_region}` : null,
                       n.e164 ? `Nummer: ${n.e164}` : null,
+                      proof ? PROOF_STATE_LABELS[proof.state] : null,
                     ].filter(Boolean);
                     return (
                       <tr key={n.id}>
@@ -290,17 +340,13 @@ export default async function AdminPhoneNumbersPage({
           }
         >
           {error ? <Callout tone="danger">{error}</Callout> : null}
-          {ordering.number_type === 'local' && !operatorCoversAreaCode(orderAreaCode) ? (
-            <Callout
-              tone="warn"
-              title={`Vorwahl 0${orderAreaCode ?? ''}: unser Nachweis reicht nicht`}
-            >
-              Eine Ortsnetznummer braucht eine Adresse in ihrem Ortsnetz. Unser Bundle weist{' '}
-              {OPERATOR_LOCAL_AREA.city} (0{OPERATOR_LOCAL_AREA.areaCode}) nach, Twilio lehnt den
-              Kauf für diese Vorwahl ab. Entweder die Vorwahl leeren (dann 0
-              {OPERATOR_LOCAL_AREA.areaCode}) oder ein Bundle auf den Kunden anlegen
-              (docs/phase-9-voice.md, „Eigene Vorwahl“).
-            </Callout>
+          {orderProof ? (
+            <BundleProof
+              phoneNumberId={ordering.id}
+              areaCode={orderProof.areaCode}
+              bundle={orderProof.bundle}
+              documentLinks={documentLinks}
+            />
           ) : null}
           <PropertyList>
             <Property label="Kunde">{orgName(ordering)}</Property>
@@ -309,7 +355,7 @@ export default async function AdminPhoneNumbersPage({
             ) : null}
             {ordering.note ? <Property label="Notiz">{ordering.note}</Property> : null}
           </PropertyList>
-          <form id="order-number" action={orderPhoneNumber} className="stack">
+          <AdminForm id="order-number" action={orderPhoneNumber} className="stack">
             <input type="hidden" name="id" value={ordering.id} />
             <Field
               label="Kanalname"
@@ -346,7 +392,7 @@ export default async function AdminPhoneNumbersPage({
                 defaultValue={orderAreaCode ? `0${orderAreaCode}` : ''}
               />
             </Field>
-          </form>
+          </AdminForm>
         </Drawer>
       ) : null}
     </div>

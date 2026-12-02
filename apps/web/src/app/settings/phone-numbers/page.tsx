@@ -1,6 +1,17 @@
 import type { PhoneNumberStatus, PhoneNumberType } from '@zendori/core';
-import { OPERATOR_LOCAL_AREA, canViewArea, isAdminRole, loadOrgTestUsage } from '@zendori/core';
+import {
+  OPERATOR_LOCAL_AREA,
+  PROOF_STATE_LABELS,
+  canViewArea,
+  isAdminRole,
+  isMissingColumnError,
+  loadOrgTestUsage,
+  needsCustomerBundle,
+  proofStateOf,
+  type ProofState,
+} from '@zendori/core';
 import { requireActiveOrg } from '@/lib/org';
+import { loadOrgBundles, requestAreaCode, type OrgBundleRow } from '@/lib/number-bundles';
 import {
   formatChannelFee,
   formatUnitPrice,
@@ -20,6 +31,9 @@ import Drawer from '@/components/ui/Drawer';
 import { Field, OptionGroup } from '@/components/ui/Field';
 import { EmptyState } from '@/components/ui/Layout';
 import PageHeader from '@/components/ui/PageHeader';
+import NumberDocumentsForm, {
+  type NumberDocumentsPrefill,
+} from '@/components/phone-numbers/NumberDocumentsForm';
 import { requestPhoneNumber, withdrawPhoneNumberRequest } from './actions';
 
 // Telefonnummern (0016): the org's number inventory + self-service requests.
@@ -32,6 +46,11 @@ import { requestPhoneNumber, withdrawPhoneNumberRequest } from './actions';
 // minute, and — in the test phase of a self-registered organization — that
 // switching the number on ends it. Only kinds Twilio really has are offered
 // (local and mobile; ORDERABLE_PHONE_NUMBER_TYPES).
+//
+// A landline number with an area code our bundle does not cover needs the
+// customer's own proof (Phase 17a, migration 0053, docs/concept-customer-
+// bundle.md): the request shows where that stands, and "Unterlagen einreichen"
+// opens the upload form (?panel=documents&id=<request>).
 
 const PATH = '/settings/phone-numbers';
 
@@ -45,7 +64,31 @@ type NumberRow = {
   channel_id: string | null;
   created_at: string;
   activated_at: string | null;
+  area_code?: string | null;
+  /** migration 0053 */
+  bundle_id?: string | null;
 };
+
+const PROOF_TONE: Record<ProofState, BadgeTone> = {
+  missing: 'warn',
+  checking: 'info',
+  changes: 'danger',
+  approved: 'success',
+};
+
+/** What a request needs and has in terms of the customer's own proof; null = nothing to show. */
+function proofOf(
+  row: NumberRow,
+  bundles: Map<string, OrgBundleRow>,
+  ready: boolean
+): { state: ProofState; areaCode: string; problem: string | null } | null {
+  if (!ready || row.status !== 'requested') return null;
+  const areaCode = requestAreaCode(row);
+  if (!areaCode || !needsCustomerBundle(row.number_type, areaCode)) return null;
+  const bundle = row.bundle_id ? (bundles.get(row.bundle_id) ?? null) : null;
+  const state = proofStateOf(bundle);
+  return { state, areaCode, problem: state === 'changes' ? (bundle?.problem ?? null) : null };
+}
 
 const TYPE_LABELS: Record<PhoneNumberType, string> = {
   local: 'Festnetz (Ortsnetz)',
@@ -74,9 +117,15 @@ const STATUS_TONE: Record<PhoneNumberStatus, BadgeTone> = {
 export default async function PhoneNumbersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ org?: string; error?: string; notice?: string; panel?: string }>;
+  searchParams: Promise<{
+    org?: string;
+    error?: string;
+    notice?: string;
+    panel?: string;
+    id?: string;
+  }>;
 }) {
-  const { org, error, notice, panel } = await searchParams;
+  const { org, error, notice, panel, id } = await searchParams;
   const { orgId, orgs, role, access } = await requireActiveOrg(org);
   if (!canViewArea(access, 'channels')) return <NoAccessPanel title="Telefonnummern" />;
   const orgName = orgs.find((o) => o.id === orgId)?.name ?? 'Organisation';
@@ -98,14 +147,24 @@ export default async function PhoneNumbersPage({
   }
 
   const supabase = await createSupabaseServerClient();
-  const [{ data: numberData }, { data: channelData }] = await Promise.all([
+  const BASE_COLUMNS =
+    'id, e164, number_type, status, desired_region, note, channel_id, created_at, activated_at, area_code';
+  const selectNumbers = (columns: string) =>
     supabase
       .from('phone_numbers')
-      .select('id, e164, number_type, status, desired_region, note, channel_id, created_at, activated_at')
+      .select(columns)
       .eq('org_id', orgId)
-      .order('created_at', { ascending: true }),
+      .order('created_at', { ascending: true });
+  const [numbersResult, { data: channelData }, bundles] = await Promise.all([
+    selectNumbers(`${BASE_COLUMNS}, bundle_id`),
     supabase.from('channels').select('id, name').eq('org_id', orgId).eq('type', 'voice'),
+    // owners and admins only (the rows carry a person's name — RLS agrees)
+    isOwner ? loadOrgBundles(supabase, orgId) : Promise.resolve(new Map<string, OrgBundleRow>()),
   ]);
+  let numberData: unknown = numbersResult.data;
+  // before migration 0053 there is no bundle_id — and nothing about proofs to show
+  const proofReady = !(numbersResult.error && isMissingColumnError(numbersResult.error));
+  if (!proofReady) numberData = (await selectNumbers(BASE_COLUMNS)).data;
   const numbers = (numberData ?? []) as NumberRow[];
   const channelNames = new Map(
     ((channelData ?? []) as { id: string; name: string }[]).map((c) => [c.id, c.name])
@@ -114,6 +173,44 @@ export default async function PhoneNumbersPage({
   const listHref = href(PATH, { org: orgId });
   const newHref = href(PATH, { org: orgId, panel: 'new' });
   const drawerOpen = panel === 'new' && isOwner;
+
+  // "Unterlagen einreichen" for one request — only while proof is missing or was refused
+  const documentsRow =
+    panel === 'documents' && isOwner && id ? (numbers.find((n) => n.id === id) ?? null) : null;
+  const documentsProof = documentsRow ? proofOf(documentsRow, bundles, proofReady) : null;
+  const documentsOpen =
+    documentsRow !== null &&
+    documentsProof !== null &&
+    (documentsProof.state === 'missing' || documentsProof.state === 'changes');
+  let prefill: NumberDocumentsPrefill = {
+    businessName: orgName,
+    street: '',
+    postalCode: '',
+    city: '',
+  };
+  if (documentsOpen) {
+    // the billing details (service role, behind the role check above)
+    const admin = createSupabaseAdminClient();
+    const { data: account } = admin
+      ? await admin
+          .from('billing_accounts')
+          .select('legal_name, address_line1, postal_code, city')
+          .eq('org_id', orgId)
+          .maybeSingle()
+      : { data: null };
+    const billing = account as {
+      legal_name: string | null;
+      address_line1: string | null;
+      postal_code: string | null;
+      city: string | null;
+    } | null;
+    prefill = {
+      businessName: billing?.legal_name || orgName,
+      street: billing?.address_line1 ?? '',
+      postalCode: billing?.postal_code ?? '',
+      city: billing?.city ?? '',
+    };
+  }
   const requestButton = isOwner ? (
     <Button href={newHref} variant="primary" icon="plus" scroll={false}>
       Nummer beantragen
@@ -131,7 +228,9 @@ export default async function PhoneNumbersPage({
 
         <div className="page-body">
           {/* while the drawer is open its own banner shows the message */}
-          {drawerOpen ? null : <DismissibleBanners error={error} notice={notice} />}
+          {drawerOpen || documentsOpen ? null : (
+            <DismissibleBanners error={error} notice={notice} />
+          )}
 
           {!isOwner ? <Callout>Nur Inhaber können Nummern beantragen.</Callout> : null}
 
@@ -154,39 +253,68 @@ export default async function PhoneNumbersPage({
                   </tr>
                 </thead>
                 <tbody>
-                  {numbers.map((n) => (
-                    <tr key={n.id}>
-                      <td>
-                        {n.e164 ? (
-                          <span className="cell-title mono">{n.e164}</span>
-                        ) : (
-                          <span className="muted">
-                            {n.desired_region ? `Wunsch: ${n.desired_region}` : '—'}
-                          </span>
-                        )}
-                      </td>
-                      <td>{TYPE_LABELS[n.number_type]}</td>
-                      <td>
-                        <Badge tone={STATUS_TONE[n.status]} dot>
-                          {STATUS_LABELS[n.status]}
-                        </Badge>
-                      </td>
-                      <td className="muted">
-                        {n.channel_id ? (channelNames.get(n.channel_id) ?? '—') : '—'}
-                      </td>
-                      <td className="cell-actions">
-                        {n.status === 'requested' && isOwner ? (
-                          <form action={withdrawPhoneNumberRequest}>
-                            <input type="hidden" name="org" value={orgId} />
-                            <input type="hidden" name="id" value={n.id} />
-                            <Button type="submit" size="sm">
-                              Zurückziehen
-                            </Button>
-                          </form>
-                        ) : null}
-                      </td>
-                    </tr>
-                  ))}
+                  {numbers.map((n) => {
+                    const proof = proofOf(n, bundles, proofReady && isOwner);
+                    const canHandIn =
+                      proof !== null && (proof.state === 'missing' || proof.state === 'changes');
+                    return (
+                      <tr key={n.id}>
+                        <td>
+                          {n.e164 ? (
+                            <span className="cell-title mono">{n.e164}</span>
+                          ) : (
+                            <span className="muted">
+                              {n.desired_region ? `Wunsch: ${n.desired_region}` : '—'}
+                            </span>
+                          )}
+                        </td>
+                        <td>{TYPE_LABELS[n.number_type]}</td>
+                        <td>
+                          <Badge tone={STATUS_TONE[n.status]} dot>
+                            {STATUS_LABELS[n.status]}
+                          </Badge>
+                          {proof ? (
+                            <div className="pn-proof">
+                              <Badge tone={PROOF_TONE[proof.state]}>
+                                {PROOF_STATE_LABELS[proof.state]}
+                              </Badge>
+                              {proof.problem ? (
+                                <span className="cell-sub">{proof.problem}</span>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </td>
+                        <td className="muted">
+                          {n.channel_id ? (channelNames.get(n.channel_id) ?? '—') : '—'}
+                        </td>
+                        <td className="cell-actions">
+                          <div className="pn-actions">
+                            {canHandIn ? (
+                              <Button
+                                href={href(PATH, { org: orgId, panel: 'documents', id: n.id })}
+                                size="sm"
+                                variant="primary"
+                                scroll={false}
+                              >
+                                {proof?.state === 'changes'
+                                  ? 'Unterlagen erneut einreichen'
+                                  : 'Unterlagen einreichen'}
+                              </Button>
+                            ) : null}
+                            {n.status === 'requested' && isOwner ? (
+                              <form action={withdrawPhoneNumberRequest}>
+                                <input type="hidden" name="org" value={orgId} />
+                                <input type="hidden" name="id" value={n.id} />
+                                <Button type="submit" size="sm">
+                                  Zurückziehen
+                                </Button>
+                              </form>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -304,6 +432,36 @@ export default async function PhoneNumbersPage({
                 </Callout>
               ) : null}
             </form>
+          </Drawer>
+        ) : null}
+
+        {documentsOpen && documentsRow && documentsProof ? (
+          <Drawer
+            title={`Nachweis für die Vorwahl 0${documentsProof.areaCode}`}
+            closeHref={listHref}
+            footer={
+              <>
+                <Button href={listHref} scroll={false}>
+                  Abbrechen
+                </Button>
+                <Button type="submit" form="number-documents-form" variant="primary">
+                  Unterlagen einreichen
+                </Button>
+              </>
+            }
+          >
+            {documentsProof.state === 'changes' ? (
+              <Callout tone="warn" title="Der letzte Nachweis wurde abgelehnt">
+                {documentsProof.problem ?? 'Bitte reiche die Unterlagen noch einmal ein.'}
+              </Callout>
+            ) : null}
+            <NumberDocumentsForm
+              formId="number-documents-form"
+              orgId={orgId}
+              phoneNumberId={documentsRow.id}
+              areaCode={documentsProof.areaCode}
+              prefill={prefill}
+            />
           </Drawer>
         ) : null}
       </div>

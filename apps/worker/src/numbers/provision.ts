@@ -1,4 +1,11 @@
-import { encryptSecret, type PhoneNumberType } from '@zendori/core';
+import {
+  OPERATOR_LOCAL_AREA,
+  bundleUsableFor,
+  encryptSecret,
+  needsCustomerBundle,
+  type BundleFacts,
+  type PhoneNumberType,
+} from '@zendori/core';
 import { voiceChannelConfigSchema } from '@zendori/channels';
 import {
   TwilioApiError,
@@ -43,6 +50,8 @@ export interface ProvisionRow {
   channel_id: string | null;
   channel_name: string | null;
   area_code: string | null;
+  /** 0053: the customer's own bundle (a landline number with their area code) */
+  bundle_id?: string | null;
 }
 
 export type ProvisionRowPatch = Partial<{
@@ -118,12 +127,35 @@ function present(value: string | undefined): string | undefined {
 }
 
 /**
+ * Which bundle buys this row's number (Phase 17a, docs/concept-customer-bundle.md):
+ * a landline number with an area code outside our bundle needs the customer's
+ * own, approved for exactly that area code. `sid: null` = ours (from the env).
+ */
+export function customerBundleFor(
+  row: Pick<ProvisionRow, 'number_type' | 'area_code' | 'bundle_id'>,
+  bundle: BundleFacts | null
+): { ok: true; sid: string | null } | { ok: false; error: string } {
+  if (!needsCustomerBundle(row.number_type, row.area_code)) return { ok: true, sid: null };
+  if (!row.bundle_id || !bundleUsableFor(bundle, row.area_code)) {
+    return {
+      ok: false,
+      error: `Für die Vorwahl 0${row.area_code ?? ''} fehlt ein freigegebener Nachweis des Kunden – erst freigeben oder die Vorwahl leeren (dann 0${OPERATOR_LOCAL_AREA.areaCode}), dann „Erneut versuchen".`,
+    };
+  }
+  return { ok: true, sid: bundle?.twilio_bundle_sid ?? null };
+}
+
+/**
  * Resolves the provider config for one row. Missing variables are reported BY
- * NAME (never values) so the admin sees what to set on the VPS.
+ * NAME (never values) so the admin sees what to set on the VPS. With the
+ * customer's own bundle (`customerBundleSid`) no bundle variable is needed, and
+ * the address comes from THAT bundle — never from TWILIO_ADDRESS_SID_LOCAL,
+ * which is the address in our own bundle.
  */
 export function resolveProvisionConfig(
   env: ProvisionEnv,
-  row: Pick<ProvisionRow, 'number_type' | 'twilio_phone_number_sid' | 'twilio_trunk_sid'>
+  row: Pick<ProvisionRow, 'number_type' | 'twilio_phone_number_sid' | 'twilio_trunk_sid'>,
+  customerBundleSid: string | null = null
 ): { ok: true; config: ProvisionConfig } | { ok: false; error: string } {
   const missing: string[] = [];
   const need = (name: keyof ProvisionEnv): string => {
@@ -136,7 +168,9 @@ export function resolveProvisionConfig(
   // A resumed row keeps the trunk it was bought onto.
   const trunkSid = present(row.twilio_trunk_sid ?? undefined) ?? need('TWILIO_VOICE_TRUNK_SID');
   let bundleSid: string | null = null;
-  if (!row.twilio_phone_number_sid) {
+  if (!row.twilio_phone_number_sid && customerBundleSid) {
+    bundleSid = customerBundleSid;
+  } else if (!row.twilio_phone_number_sid) {
     const typed = BUNDLE_ENV[row.number_type];
     bundleSid = present(env[typed]) ?? present(env.TWILIO_BUNDLE_SID) ?? null;
     if (!bundleSid) missing.push(typed);
@@ -165,7 +199,7 @@ export function resolveProvisionConfig(
       authToken,
       trunkSid,
       bundleSid,
-      addressSidOverride: present(env.TWILIO_ADDRESS_SID_LOCAL),
+      addressSidOverride: customerBundleSid ? undefined : present(env.TWILIO_ADDRESS_SID_LOCAL),
       xaiApiKey,
       appUrl: appUrlRaw.replace(/\/+$/, ''),
       masterKey,

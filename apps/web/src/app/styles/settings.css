@@ -165,3 +165,48 @@
 .pn-costs p + p {
   margin-top: 6px;
 }
+
+/* own area code: where the customer's proof stands, and its upload form */
+.pn-proof {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin-top: 6px;
+  max-width: 320px;
+}
+.pn-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.nd-group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.nd-group legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.nd-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 12px;
+}
+.nd-row:has(#nd-first) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+@media (max-width: 480px) {
+  .nd-row,
+  .nd-row:has(#nd-first) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.nd-consent {
+  align-items: flex-start;
+}

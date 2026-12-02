@@ -3,8 +3,17 @@
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
-import { normalizeAreaCode, orderablePhoneNumberTypeSchema } from '@zendori/core';
+import {
+  OPERATOR_LOCAL_AREA,
+  bundleUsableFor,
+  needsCustomerBundle,
+  normalizeAreaCode,
+  orderablePhoneNumberTypeSchema,
+  type BundleFacts,
+} from '@zendori/core';
 import { requirePlatformAdmin } from '@/lib/admin-auth';
+import { removeBundleDocuments } from '@/lib/number-bundles';
+import type { AdminFormResult } from './AdminForm';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 
 // Admin → Telefonnummern (0033): platform admins approve a customer's number
@@ -47,8 +56,12 @@ const orderSchema = z.object({
 /**
  * "Kostenpflichtig bestellen" — from an open request, or again from a failed
  * attempt that bought nothing yet (then type/area code may be corrected).
+ *
+ * Answers with data for AdminForm (an error stays in the open drawer, success
+ * loads the list anew): a redirect back into the same drawer does not reliably
+ * repaint it in the production build (CLAUDE.md §12).
  */
-export async function orderPhoneNumber(formData: FormData): Promise<void> {
+export async function orderPhoneNumber(formData: FormData): Promise<AdminFormResult> {
   const admin = await requirePlatformAdmin();
   const parsed = orderSchema.safeParse({
     id: formData.get('id'),
@@ -57,27 +70,41 @@ export async function orderPhoneNumber(formData: FormData): Promise<void> {
     areaCode: formData.get('areaCode') ?? '',
   });
   if (!parsed.success) {
-    // only a well-formed id may travel back into the URL
-    const rawId = z.uuid().safeParse(formData.get('id'));
-    redirect(
-      pageUrl(
-        { error: parsed.error.issues[0]?.message ?? 'Ungültige Eingabe.' },
-        rawId.success ? rawId.data : undefined
-      )
-    );
+    return { error: parsed.error.issues[0]?.message ?? 'Ungültige Eingabe.' };
   }
   const areaCode = normalizeAreaCode(parsed.data.areaCode);
   if (areaCode === 'invalid') {
-    redirect(
-      pageUrl(
-        { error: 'Ungültige Vorwahl – z. B. 0511 eingeben oder leer lassen.' },
-        parsed.data.id
-      )
-    );
+    return { error: 'Ungültige Vorwahl – z. B. 0511 eingeben oder leer lassen.' };
   }
 
   const supabase = createSupabaseAdminClient();
-  if (!supabase) redirect(pageUrl({ error: NO_SERVICE_ROLE }));
+  if (!supabase) return { error: NO_SERVICE_ROLE };
+
+  // A landline number outside our bundle's area is bought with the customer's
+  // own bundle (Phase 17a) — only once that is approved for this area code.
+  if (needsCustomerBundle(parsed.data.numberType, areaCode)) {
+    const { data: link } = await supabase
+      .from('phone_numbers')
+      .select('bundle_id')
+      .eq('id', parsed.data.id)
+      .maybeSingle();
+    const bundleId = (link as { bundle_id?: string | null } | null)?.bundle_id ?? null;
+    let bundle: BundleFacts | null = null;
+    if (bundleId) {
+      const { data } = await supabase
+        .from('number_bundles')
+        .select('status, area_code, twilio_bundle_sid')
+        .eq('id', bundleId)
+        .maybeSingle();
+      bundle = (data as BundleFacts | null) ?? null;
+    }
+    if (!bundleUsableFor(bundle, areaCode)) {
+      return {
+        error: `Für die Vorwahl 0${areaCode} fehlt ein freigegebener Nachweis des Kunden. Erst den Nachweis freigeben oder die Vorwahl leeren (dann 0${OPERATOR_LOCAL_AREA.areaCode}).`,
+      };
+    }
+  }
+
   const { data, error } = await supabase
     .from('phone_numbers')
     .update({
@@ -95,15 +122,17 @@ export async function orderPhoneNumber(formData: FormData): Promise<void> {
     .is('twilio_phone_number_sid', null)
     .select('id');
   if (error) {
-    redirect(pageUrl({ error: isMissingColumn(error) ? MIGRATION_MISSING : 'Bestellung fehlgeschlagen.' }));
+    return { error: isMissingColumn(error) ? MIGRATION_MISSING : 'Bestellung fehlgeschlagen.' };
   }
   if (!data || data.length === 0) {
-    redirect(pageUrl({ error: 'Die Anfrage ist nicht mehr offen (bereits bestellt oder entfernt).' }));
+    return { error: 'Die Anfrage ist nicht mehr offen (bereits bestellt oder entfernt).' };
   }
-  revalidatePath(PAGE);
-  redirect(
-    pageUrl({ notice: 'Bestellt – die Nummer wird jetzt automatisch eingerichtet (dauert meist unter einer Minute).' })
-  );
+  return {
+    go: pageUrl({
+      notice:
+        'Bestellt – die Nummer wird jetzt automatisch eingerichtet (dauert meist unter einer Minute).',
+    }),
+  };
 }
 
 const idSchema = z.uuid();
@@ -151,4 +180,93 @@ export async function rejectPhoneNumberRequest(formData: FormData): Promise<void
   }
   revalidatePath(PAGE);
   redirect(pageUrl({ notice: 'Anfrage abgelehnt und entfernt.' }));
+}
+
+// --- the customer's proof for an own area code (Phase 17a) ---------------------------
+
+const decisionSchema = z.discriminatedUnion('decision', [
+  z.object({
+    decision: z.literal('approve'),
+    bundleId: z.uuid(),
+    phoneNumberId: z.uuid(),
+    bundleSid: z
+      .string()
+      .trim()
+      .regex(
+        /^BU[0-9a-f]{32}$/,
+        'Bitte die Bundle-SID aus der Twilio-Konsole eintragen (BU…, 34 Zeichen).'
+      ),
+  }),
+  z.object({
+    decision: z.literal('reject'),
+    bundleId: z.uuid(),
+    phoneNumberId: z.uuid(),
+    reason: z
+      .string()
+      .trim()
+      .min(5, 'Bitte den Grund so angeben, dass der Kunde ihn beheben kann.')
+      .max(1000),
+  }),
+]);
+
+/**
+ * Records what Twilio decided about a customer's bundle (17a: the operator
+ * built it in the Twilio console). Approved ⇒ the request can be ordered and
+ * further numbers with this area code reuse it; rejected ⇒ the customer sees
+ * the reason and hands in new documents. Either way our copy of the documents
+ * is deleted now.
+ */
+export async function decideNumberBundle(formData: FormData): Promise<AdminFormResult> {
+  const admin = await requirePlatformAdmin();
+  const parsed = decisionSchema.safeParse({
+    decision: formData.get('decision'),
+    bundleId: formData.get('bundleId'),
+    phoneNumberId: formData.get('phoneNumberId'),
+    bundleSid: formData.get('bundleSid') ?? undefined,
+    reason: formData.get('reason') ?? undefined,
+  });
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? 'Ungültige Eingabe.' };
+  }
+  const supabase = createSupabaseAdminClient();
+  if (!supabase) return { error: NO_SERVICE_ROLE };
+
+  const decided = {
+    decided_at: new Date().toISOString(),
+    decided_by: admin.userId,
+  };
+  const patch =
+    parsed.data.decision === 'approve'
+      ? { ...decided, status: 'approved', twilio_bundle_sid: parsed.data.bundleSid, problem: null }
+      : { ...decided, status: 'rejected', problem: parsed.data.reason };
+  const { data, error } = await supabase
+    .from('number_bundles')
+    .update(patch)
+    .eq('id', parsed.data.bundleId)
+    .not('status', 'in', '(approved,rejected)')
+    .select('id, document_paths');
+  if (error) {
+    return {
+      error:
+        error.code === '23505'
+          ? 'Diese Bundle-SID ist schon bei einem anderen Nachweis eingetragen.'
+          : 'Die Entscheidung ließ sich nicht speichern.',
+    };
+  }
+  const row = (data as { id: string; document_paths: string[] }[] | null)?.[0];
+  if (!row) return { error: 'Über diesen Nachweis ist schon entschieden.' };
+  await removeBundleDocuments(supabase, row);
+
+  // back into the drawer of this request, loaded anew
+  return {
+    go: pageUrl(
+      {
+        notice:
+          parsed.data.decision === 'approve'
+            ? 'Nachweis freigegeben. Die Nummer kann jetzt bestellt werden; die Unterlagen sind gelöscht.'
+            : 'Nachweis abgelehnt. Der Kunde sieht den Grund; die Unterlagen sind gelöscht.',
+      },
+      parsed.data.phoneNumberId
+    ),
+  };
 }

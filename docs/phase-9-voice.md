@@ -223,8 +223,11 @@ Ablauf für den Betreiber:
 
    Die Adresse für den Kauf liest das Skript aus dem Bundle.
 
-Automatisch (Unterlagen im Dialog hochladen, Bundle über die Regulatory-Compliance-API, Status
-im Worker) ist **nicht gebaut** — Vorschlag beim Owner.
+**Seit Phase 17a** (docs/concept-customer-bundle.md) reicht der Kunde die Unterlagen selbst in
+Zendori ein, der Betreiber sieht sie im Bestell-Dialog, trägt Twilios Entscheidung ein und
+bestellt danach ganz normal mit „Kostenpflichtig bestellen“ — der Worker nimmt dann das Bundle
+des Kunden. Der Skript-Weg oben bleibt nur noch für Sonderfälle. Die Automatik bei Twilio ist
+17b.
 
 ## Anruf-Ende (Live-Evidenz 2026-07-21)
 

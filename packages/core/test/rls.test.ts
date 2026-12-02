@@ -3668,3 +3668,158 @@ describe.skipIf(!enabled)('Setup wizard (0052): onboarding state, identity from 
   });
 });
 
+describe.skipIf(!enabled)(
+  "Own area code (0053): the customer's proof for a landline number",
+  () => {
+    let admin: SupabaseClient;
+    let owner: SupabaseClient;
+    let colleague: SupabaseClient;
+    let stranger: SupabaseClient;
+    let anon: SupabaseClient;
+    let ownerId: string;
+    let colleagueId: string;
+    let strangerId: string;
+    let orgId: string;
+    let otherOrgId: string;
+    let bundleId: string;
+    let foreignBundleId: string;
+    const emails = ['owner', 'colleague', 'stranger'].map(
+      (who) => `bundle-${who}-${randomUUID()}@test.zendori.dev`
+    );
+    const password = `pw-${randomUUID()}`;
+    const proof = (org: string, areaCode: string) => ({
+      org_id: org,
+      area_code: areaCode,
+      business_name: 'Bundle Org GmbH',
+      registration_number: 'HRB 12345',
+      rep_first_name: 'Anna',
+      rep_last_name: 'Bundle',
+      rep_email: 'anna@bundle.example',
+      street: 'Hauptstraße 1',
+      postal_code: '10115',
+      city: 'Berlin',
+      region: 'Berlin',
+      document_kind: 'register_excerpt',
+      document_paths: [`${org}/x/1.pdf`],
+      consent_at: new Date().toISOString(),
+    });
+
+    beforeAll(async () => {
+      admin = createClient(url!, serviceKey!, { auth: { persistSession: false } });
+      const created = await Promise.all(
+        emails.map((email) => admin.auth.admin.createUser({ email, password, email_confirm: true }))
+      );
+      [ownerId, colleagueId, strangerId] = created.map((c) => c.data.user!.id) as [
+        string,
+        string,
+        string,
+      ];
+      const slug = (): string => `bundle-org-${randomUUID().slice(0, 8)}`;
+      const { data: org } = await admin
+        .from('organizations')
+        .insert({ name: 'Bundle Org', slug: slug() })
+        .select('id')
+        .single();
+      orgId = org!.id as string;
+      const { data: other } = await admin
+        .from('organizations')
+        .insert({ name: 'Other Org', slug: slug() })
+        .select('id')
+        .single();
+      otherOrgId = other!.id as string;
+      await admin.from('org_members').insert([
+        { org_id: orgId, user_id: ownerId, role: 'owner' },
+        { org_id: orgId, user_id: colleagueId, role: 'agent' },
+        { org_id: otherOrgId, user_id: strangerId, role: 'owner' },
+      ]);
+      const { data: bundle, error } = await admin
+        .from('number_bundles')
+        .insert(proof(orgId, '30'))
+        .select('id')
+        .single();
+      expect(error).toBeNull();
+      bundleId = bundle!.id as string;
+      const { data: foreign } = await admin
+        .from('number_bundles')
+        .insert(proof(otherOrgId, '89'))
+        .select('id')
+        .single();
+      foreignBundleId = foreign!.id as string;
+
+      [owner, colleague, stranger, anon] = [0, 1, 2, 3].map(() =>
+        createClient(url!, anonKey!, { auth: { persistSession: false } })
+      ) as [SupabaseClient, SupabaseClient, SupabaseClient, SupabaseClient];
+      for (const [client, email] of [
+        [owner, emails[0]],
+        [colleague, emails[1]],
+        [stranger, emails[2]],
+      ] as const) {
+        expect(
+          (await client.auth.signInWithPassword({ email: email!, password })).error
+        ).toBeNull();
+      }
+    });
+
+    afterAll(async () => {
+      for (const id of [orgId, otherOrgId]) {
+        if (id) await admin.from('organizations').delete().eq('id', id);
+      }
+      for (const id of [ownerId, colleagueId, strangerId]) {
+        if (id) await admin.auth.admin.deleteUser(id);
+      }
+    });
+
+    it('owners read their own proof, ordinary members, strangers and visitors nothing', async () => {
+      const own = await owner.from('number_bundles').select('id');
+      expect(own.data?.map((row) => row.id)).toEqual([bundleId]);
+      expect((await colleague.from('number_bundles').select('id')).data).toEqual([]);
+      expect(
+        (await stranger.from('number_bundles').select('id')).data?.map((row) => row.id)
+      ).toEqual([foreignBundleId]);
+      expect((await anon.from('number_bundles').select('id')).data ?? []).toEqual([]);
+    });
+
+    it('no member writes a proof — not even the owner', async () => {
+      const inserted = await owner.from('number_bundles').insert(proof(orgId, '40'));
+      expect(inserted.error).not.toBeNull();
+      const approved = await owner
+        .from('number_bundles')
+        .update({
+          status: 'approved',
+          decided_at: new Date().toISOString(),
+          twilio_bundle_sid: `BU${'a'.repeat(32)}`,
+        })
+        .eq('id', bundleId)
+        .select('id');
+      expect(approved.data ?? []).toEqual([]);
+      const { data } = await admin
+        .from('number_bundles')
+        .select('status')
+        .eq('id', bundleId)
+        .single();
+      expect(data?.status).toBe('submitted');
+    });
+
+    it('a request links to a proof of its own organization only', async () => {
+      const own = await owner
+        .from('phone_numbers')
+        .insert({
+          org_id: orgId,
+          number_type: 'local',
+          status: 'requested',
+          area_code: '30',
+          bundle_id: bundleId,
+        })
+        .select('id');
+      expect(own.error).toBeNull();
+      const foreign = await owner.from('phone_numbers').insert({
+        org_id: orgId,
+        number_type: 'local',
+        status: 'requested',
+        area_code: '89',
+        bundle_id: foreignBundleId,
+      });
+      expect(foreign.error).not.toBeNull();
+    });
+  }
+);
