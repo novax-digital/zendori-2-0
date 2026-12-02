@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { channelConfigSchema } from '../src/config.js';
+import {
+  channelConfigSchema,
+  formatPronunciations,
+  parsePronunciations,
+  voiceChannelConfigSchema,
+} from '../src/config.js';
 
 describe('channel config schemas', () => {
   it('parses an inbound email channel config', () => {
@@ -81,5 +86,63 @@ describe('channel config schemas', () => {
         accountSid: 'AC00000000000000000000000000000000',
       })
     ).toThrow();
+  });
+});
+
+describe('voice pronunciations (settings textarea)', () => {
+  it('parses one "Schreibweise = Aussprache" per line, skipping empty lines', () => {
+    expect(parsePronunciations('Zendori = Sendori\n\n  GmbH=Geh Em Beh Ha  \r\n')).toEqual({
+      ok: true,
+      list: [
+        { from: 'Zendori', to: 'Sendori' },
+        { from: 'GmbH', to: 'Geh Em Beh Ha' },
+      ],
+    });
+    expect(parsePronunciations('')).toEqual({ ok: true, list: [] });
+  });
+
+  it('keeps the last pronunciation of a word listed twice (case-insensitive)', () => {
+    expect(parsePronunciations('Zendori = Sendori\nZENDORI = Sen-dori')).toEqual({
+      ok: true,
+      list: [{ from: 'ZENDORI', to: 'Sen-dori' }],
+    });
+  });
+
+  it('names the line of a problem', () => {
+    expect(parsePronunciations('Zendori = Sendori\nNovax')).toEqual({
+      ok: false,
+      line: 2,
+      reason: 'no_equals',
+    });
+    expect(parsePronunciations(' = Sendori')).toEqual({ ok: false, line: 1, reason: 'empty_side' });
+    expect(parsePronunciations(`Zendori = ${'a'.repeat(129)}`)).toEqual({
+      ok: false,
+      line: 1,
+      reason: 'too_long',
+    });
+    const many = Array.from({ length: 51 }, (_, i) => `Wort${i} = Wort ${i}`).join('\n');
+    expect(parsePronunciations(many)).toEqual({ ok: false, line: 0, reason: 'too_many' });
+  });
+
+  it('formats back into the same text', () => {
+    const list = [
+      { from: 'Zendori', to: 'Sendori' },
+      { from: 'GmbH', to: 'Geh Em Beh Ha' },
+    ];
+    expect(formatPronunciations(list)).toBe('Zendori = Sendori\nGmbH = Geh Em Beh Ha');
+    const parsed = parsePronunciations(formatPronunciations(list));
+    expect(parsed.ok && parsed.list).toEqual(list);
+  });
+
+  it('a stored config without the new fields reads with the defaults', () => {
+    const parsed = voiceChannelConfigSchema.parse({
+      type: 'voice',
+      provider: 'xai',
+      phoneNumber: '+4951112345',
+      dispatchSigningSecretEncrypted: 'v1:x:y',
+    });
+    expect(parsed.pronunciations).toEqual([]);
+    expect(parsed.reasoning).toBe('high');
+    expect(parsed.idleCheckSeconds).toBeUndefined();
   });
 });

@@ -11,6 +11,7 @@ import {
 import { href } from '@/lib/href';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { normalizeWidgetTheme, type WidgetTheme } from '@zendori/channels/chat-theme';
+import { formatPronunciations, voiceChannelConfigSchema } from '@zendori/channels';
 import ActivateWithFee from '@/components/ActivateWithFee';
 import Button from '@/components/ui/Button';
 import { setChannelActive, setChannelAgent } from './actions';
@@ -212,11 +213,24 @@ export type VoiceChannelView = {
   languageHint: string;
   keyterms: string;
   speechSpeed: number;
+  /** "Schreibweise = Aussprache", one per line (textarea value). */
+  pronunciations: string;
+  /** Silence check-in in seconds; null = off. */
+  idleCheckSeconds: number | null;
+  reasoning: 'high' | 'none';
   transferNumber: string;
   recordingEnabled: boolean;
   isActive: boolean;
   agentId: string | null;
 };
+
+// The Grok Voice 3.0 options read through the worker's own schema (shape
+// fields only), so the form shows exactly what a call would use.
+const voiceOptionsSchema = voiceChannelConfigSchema.pick({
+  pronunciations: true,
+  idleCheckSeconds: true,
+  reasoning: true,
+});
 
 /** Extracts a voice channel; null for other channels. */
 export function toVoiceChannelView(channel: Channel): VoiceChannelView | null {
@@ -248,10 +262,26 @@ export function toVoiceChannelView(channel: Channel): VoiceChannelView | null {
       ? config.keyterms.filter((k): k is string => typeof k === 'string').join(', ')
       : '',
     speechSpeed: typeof config.speechSpeed === 'number' ? config.speechSpeed : 1.0,
+    ...voiceOptionsView(channel.config),
     transferNumber: typeof config.transferNumber === 'string' ? config.transferNumber : '',
     recordingEnabled: config.recordingEnabled === true,
     isActive: channel.is_active,
     agentId: channel.agent_id ?? null,
+  };
+}
+
+function voiceOptionsView(
+  raw: unknown
+): Pick<VoiceChannelView, 'pronunciations' | 'idleCheckSeconds' | 'reasoning'> {
+  const parsed = voiceOptionsSchema.safeParse(raw);
+  // an unreadable value shows the default (saving rewrites it)
+  const options = parsed.success
+    ? parsed.data
+    : { pronunciations: [], idleCheckSeconds: undefined, reasoning: 'high' as const };
+  return {
+    pronunciations: formatPronunciations(options.pronunciations),
+    idleCheckSeconds: options.idleCheckSeconds ?? null,
+    reasoning: options.reasoning,
   };
 }
 

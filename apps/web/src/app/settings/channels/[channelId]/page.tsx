@@ -27,6 +27,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { appUrl } from '@/lib/env';
 import { href } from '@/lib/href';
+import ActionForm from '@/components/ActionForm';
 import ConfirmDeleteButton from '@/components/ConfirmDeleteButton';
 import WidgetDesigner from '@/components/WidgetDesigner';
 import WidgetTestFrame from '@/components/WidgetTestFrame';
@@ -64,6 +65,14 @@ import {
 } from '../shared';
 
 const SPLIT_PRESETS = [24, 72, 168];
+
+/** "Nachfragen bei Stille" choices; a stored value outside them stays selectable. */
+const IDLE_CHECK_PRESETS = [8, 12, 20];
+function idleCheckChoices(current: number | null): number[] {
+  return current === null || IDLE_CHECK_PRESETS.includes(current)
+    ? IDLE_CHECK_PRESETS
+    : [...IDLE_CHECK_PRESETS, current].sort((a, b) => a - b);
+}
 
 /** ids of the two long forms; their submit button sits in the save bar below. */
 const VOICE_FORM_ID = 'voice-settings';
@@ -496,7 +505,9 @@ export default async function ChannelDetailPage({
         : 'intake'
       : null;
     voiceTab = (
-      <form id={VOICE_FORM_ID} action={updateVoiceChannelSettings}>
+      // ActionForm: errors show at the form, success loads the page anew —
+      // a redirect back here left the page blank in the production build (§12)
+      <ActionForm id={VOICE_FORM_ID} action={updateVoiceChannelSettings}>
         {formBase}
         {/* the action is owner-gated — read-only for members instead of a
             data-losing rejection on submit */}
@@ -580,6 +591,20 @@ export default async function ChannelDetailPage({
                   placeholder="z. B. Produktnamen, Markennamen"
                 />
               </Field>
+              <Field
+                label="Aussprache"
+                htmlFor="voice-pronunciations"
+                help="Eine Zeile je Wort: so geschrieben = so gesprochen. Gilt nur für die Stimme, im Gesprächsverlauf bleibt die richtige Schreibweise stehen."
+              >
+                <textarea
+                  id="voice-pronunciations"
+                  name="pronunciations"
+                  rows={4}
+                  maxLength={12000}
+                  defaultValue={vc.pronunciations}
+                  placeholder={'z. B.\nZendori = Sendori\nGmbH = Geh Em Beh Ha'}
+                />
+              </Field>
               <Field label="Sprechtempo (0,7–1,5)" htmlFor="voice-speed">
                 <input
                   id="voice-speed"
@@ -590,6 +615,39 @@ export default async function ChannelDetailPage({
                   max="1.5"
                   defaultValue={vc.speechSpeed}
                 />
+              </Field>
+            </div>
+          </Section>
+
+          <Section title="Gesprächsverhalten">
+            <div className="stack">
+              <Field
+                label="Antworten"
+                htmlFor="voice-reasoning"
+                help="Gründlich: der Assistent überlegt vor jeder Antwort kurz, das hilft bei Rückfragen, Regeln und Aktionen. Schnell: er antwortet sofort, spürbar flotter, aber weniger sorgfältig."
+              >
+                <select id="voice-reasoning" name="reasoning" defaultValue={vc.reasoning}>
+                  <option value="high">Gründlich (Standard)</option>
+                  <option value="none">Schnell</option>
+                </select>
+              </Field>
+              <Field
+                label="Nachfragen bei Stille"
+                htmlFor="voice-idle"
+                help="Sagt der Anrufer eine Weile nichts, fragt der Assistent nach, ob er noch da ist. Bleibt es dreimal still, verabschiedet er sich und legt auf."
+              >
+                <select
+                  id="voice-idle"
+                  name="idleCheckSeconds"
+                  defaultValue={String(vc.idleCheckSeconds ?? 0)}
+                >
+                  <option value="0">Aus</option>
+                  {idleCheckChoices(vc.idleCheckSeconds).map((seconds) => (
+                    <option key={seconds} value={String(seconds)}>
+                      Nach {seconds} Sekunden
+                    </option>
+                  ))}
+                </select>
               </Field>
             </div>
           </Section>
@@ -639,7 +697,7 @@ export default async function ChannelDetailPage({
             </SettingRow>
           </Section>
         </fieldset>
-      </form>
+      </ActionForm>
     );
   }
 

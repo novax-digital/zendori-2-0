@@ -136,13 +136,41 @@ der Agent aber nicht — er konnte nur generisch nach „der Rückrufnummer" fra
   begrüßt frei (`response.create`). Bei aktivierter Aufzeichnung: §201-Hinweis
   (force_message) → dessen `response.done` (Fallback-Timer 6 s) → Begrüßung.
   UI-Empfehlungstext je nach Agent-Modus („Ich nehme Ihr Anliegen auf …" bei Annahme).
-- **Stimme** — eve/ara/rex/sal/leo (oder Custom-Voice-Id) mit ▶-Hörprobe im UI.
-  Hörproben: `apps/worker/scripts/generate-voice-samples.ts` (echte xAI-Realtime-Session
-  pro Stimme) → `apps/web/public/voice-samples/<voice>.wav`.
+- **Stimme** — alle 28 Stimmen von xAI (9 weiblich, 19 männlich, alle mehrsprachig; Liste
+  aus `GET /v1/tts/voices`, Stand 2026-12-02), gruppiert in `VoicePicker.tsx`, mit ▶-Hörprobe.
+  Eine Custom-Voice-Id bleibt möglich (erscheint als „eigene Stimme“; eigene Stimmen legt
+  xAI nur in den USA und per API nur für Enterprise an). Hörproben:
+  `apps/worker/scripts/generate-voice-samples.ts` (echte xAI-Realtime-Session pro Stimme auf
+  `grok-voice-3.0`, braucht `lame`) → `apps/web/public/voice-samples/<voice>.mp3`.
 - **Sprache** — `languageHint` (de/en/fr/es/it/nl/pl/tr): ASR-Hint UND Gesprächssprache
   (Prompt-Block „Führe das Gespräch auf …, wechsle wenn der Anrufer wechselt").
+- **Aussprache** (`pronunciations`, xAI `replace`) — eine Zeile je Wort, „Schreibweise =
+  Aussprache“ (höchstens 50). Wirkt nur auf die Stimme: das Transkript in der Inbox behält
+  die geschriebene Form (live geprüft 2026-12-02). xAI ersetzt ganze Wörter, ohne
+  Groß/Klein, das längste zuerst. Fachbegriffe helfen beim Verstehen, die Aussprache beim
+  Sprechen.
+- **Antworten** (`reasoning`, xAI `reasoning.effort`) — „Gründlich“ = `high` (Standard von
+  xAI, das Modell überlegt vor der Antwort), „Schnell“ = `none` (antwortet sofort,
+  weniger sorgfältig).
+- **Nachfragen bei Stille** (`idleCheckSeconds`, xAI `turn_detection.idle_timeout_ms`) —
+  Aus | 8 | 12 | 20 s. Nach so viel Stille meldet xAI `input_audio_buffer.timeout_triggered`,
+  legt einen stillen Anrufer-Eintrag an und antwortet selbst. Ohne Grenze geschähe das
+  bis `maxCallSeconds` (live 2026-12-02), deshalb zählt `call-session.ts` mit: beim dritten
+  Mal in Folge (`IDLE_CHECKS_BEFORE_HANGUP`) folgt auf die Nachfrage ein fester
+  Abschiedssatz und das Auflegen (`ended_reason='caller_silent'`). Spricht der Anrufer
+  dazwischen, beginnt die Zählung neu. Die stillen Einträge zählen nie als Anrufer-Turn. Der
+  Prompt bekommt nur mit dieser Einstellung den Block „Stille in der Leitung“ (sonst
+  begrüßte das Modell neu, statt nachzufragen).
 - Fachbegriffe (Keyterms), Sprechtempo, Transfer-Nummer (gesetzt ⇒ Live-Transfer per
   REST `refer`; leer ⇒ Rückruf-Ticket), Aufzeichnung (opt-in, §201-Hinweis).
+
+Die drei Grok-Voice-3.0-Optionen gehen nur in `session.update`, wenn sie gesetzt sind — ein
+Kanal ohne sie bekommt genau die Sitzung wie vorher. Das Formular ist ein `ActionForm`
+(CLAUDE.md §12: das Zurückleiten auf dieselbe Seite ließ sie im Produktions-Build leer).
+
+**Modell:** Ein SIP-Anruf (`?call_id=`) kann sich kein Modell aussuchen, xAI bindet sein
+Standardmodell, Stand 2026-12-02 `grok-voice-3.0` (2.0 ist abgekündigt). Der Worker schreibt das
+Modell aus `session.created` je Anruf ins Log (`voice session created`, Feld `model`).
 
 Aussprache-Regel (Style-Rules, 2026-07-21 verschärft): englische Begriffe werden mit
 englischer Aussprache gesprochen — mit expliziter Beispielliste im Prompt.

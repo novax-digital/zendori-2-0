@@ -14,11 +14,13 @@ import {
   functionCallArgsDoneSchema,
   functionCallOutputEvent,
   hangupCall,
+  idleTimeoutSchema,
   outputTextDeltaSchema,
   outputTranscriptDeltaSchema,
   referCall,
   responseCreateEvent,
   serverEventSchema,
+  sessionCreatedSchema,
   sessionUpdateEvent,
   transcriptionCompletedSchema,
   transcriptionUpdatedSchema,
@@ -58,6 +60,15 @@ const RECORDING_NOTICE_TEXT =
 const DEFAULT_FAREWELL_TEXT = 'Vielen Dank für Ihren Anruf. Auf Wiederhören!';
 const GOODBYE_TIMEOUT_TEXT =
   'Wir müssen das Gespräch aus technischen Gründen beenden. Wir rufen Sie schnellstmöglich zurück. Auf Wiederhören.';
+/**
+ * Silence check-in (config.idleCheckSeconds): xAI asks on its own every time
+ * the caller stays silent — without a limit until maxCallSeconds (live
+ * 2026-12-02). The check-in of this many silences in a row is the last one;
+ * the session then says goodbye and hangs up.
+ */
+export const IDLE_CHECKS_BEFORE_HANGUP = 3;
+export const GOODBYE_SILENCE_TEXT =
+  'Ich höre Sie leider nicht. Rufen Sie gern noch einmal an. Auf Wiederhören!';
 const PING_INTERVAL_MS = 15_000;
 /** Covers connecting AND configuring — a session must reach 'active' within this. */
 const SETUP_TIMEOUT_MS = 15_000;
@@ -166,6 +177,12 @@ export class CallSession {
    */
   private callerTurns = 0;
   private seenCallerItems = new Set<string>();
+  /** Silence check-ins in a row; caller speech resets it. */
+  private idleChecks = 0;
+  /** Buffer items xAI committed for a silence — never a caller turn. */
+  private readonly idleItems = new Set<string>();
+  /** The last allowed check-in is playing: goodbye + hangup after its response.done. */
+  private idleEndPending = false;
   private readonly emailGate = newConfirmGateState();
   private readonly phoneGate = newPhoneGateState();
   private readonly ticketState = newTicketState();
@@ -286,16 +303,25 @@ export class CallSession {
 
     try {
       switch (true) {
-        case type === 'session.created':
-          await this.onSessionCreated();
+        case type === 'session.created': {
+          const parsed = sessionCreatedSchema.safeParse(event);
+          const model = parsed.success ? parsed.data.session?.model : undefined;
+          await this.onSessionCreated(typeof model === 'string' ? model : null);
           break;
+        }
+        case type === 'input_audio_buffer.timeout_triggered': {
+          const parsed = idleTimeoutSchema.safeParse(event);
+          if (parsed.success) this.onIdleTimeout(parsed.data.item_id);
+          break;
+        }
         case type === 'session.updated':
           await this.onSessionUpdated();
           break;
         case type === 'conversation.item.input_audio_transcription.updated': {
           const parsed = transcriptionUpdatedSchema.safeParse(event);
           // CUMULATIVE transcript: keep only the latest value per item_id.
-          if (parsed.success) {
+          if (parsed.success && !this.idleItems.has(parsed.data.item_id)) {
+            this.noteCallerSpeech(parsed.data.transcript);
             this.noteCallerItem(parsed.data.item_id);
             this.userTranscripts.set(parsed.data.item_id, parsed.data.transcript);
           }
@@ -303,7 +329,8 @@ export class CallSession {
         }
         case type === 'conversation.item.input_audio_transcription.completed': {
           const parsed = transcriptionCompletedSchema.safeParse(event);
-          if (parsed.success) {
+          if (parsed.success && !this.idleItems.has(parsed.data.item_id)) {
+            this.noteCallerSpeech(parsed.data.transcript);
             this.noteCallerItem(parsed.data.item_id);
             this.userTranscripts.set(parsed.data.item_id, parsed.data.transcript);
             // The final ASR text may arrive AFTER the turn was flushed at
@@ -379,7 +406,10 @@ export class CallSession {
     }
   }
 
-  private async onSessionCreated(): Promise<void> {
+  private async onSessionCreated(model: string | null): Promise<void> {
+    // Which Grok Voice model serves the call (a SIP call cannot choose one —
+    // xAI binds its default, grok-voice-3.0 as of 2026-12-02).
+    this.p.logger.info({ voiceCallId: this.p.voiceCallId, model }, 'voice session created');
     this.state = 'configuring';
     this.send(
       sessionUpdateEvent(buildSessionConfig(this.p.channelConfig, this.p.agent, this.p.context))
@@ -515,6 +545,12 @@ export class CallSession {
     if (this.pendingResponseCreate) {
       this.fireDeferredResponseCreate();
       if (this.pendingToolCalls.length === 0) return;
+    }
+
+    // 1c. The last allowed silence check-in has been generated — say goodbye.
+    if (this.idleEndPending && this.pendingToolCalls.length === 0 && this.state === 'active') {
+      this.endBySilence(lastTurnChars);
+      return;
     }
 
     // 2. Execute collected tool calls (possibly several in parallel), answer
@@ -752,6 +788,48 @@ export class CallSession {
         this.send(responseCreateEvent());
       }
     }
+  }
+
+  /** xAI answered a silence with its own check-in (config.idleCheckSeconds). */
+  private onIdleTimeout(itemId: string | undefined): void {
+    if (itemId) this.idleItems.add(itemId);
+    if (this.state !== 'active') return;
+    this.idleChecks += 1;
+    this.p.logger.info(
+      { voiceCallId: this.p.voiceCallId, idleChecks: this.idleChecks },
+      'voice caller silent'
+    );
+    if (this.idleChecks >= IDLE_CHECKS_BEFORE_HANGUP) this.idleEndPending = true;
+  }
+
+  /** The caller said something: the silence count starts over. */
+  private noteCallerSpeech(transcript: string): void {
+    if (transcript.trim().length === 0) return;
+    this.idleChecks = 0;
+    this.idleEndPending = false;
+  }
+
+  /**
+   * Ends a call the caller stopped answering: goodbye via force_message, then
+   * the hangup after the playback grace (same estimate as end_call).
+   */
+  private endBySilence(lastTurnChars: number): void {
+    this.idleEndPending = false;
+    this.state = 'ending';
+    this.endedReason = 'caller_silent';
+    this.send(forceMessageEvent(GOODBYE_SILENCE_TEXT));
+    const graceMs =
+      this.p.hangupGraceMs ??
+      Math.min(12_000, Math.max(3_000, (lastTurnChars + GOODBYE_SILENCE_TEXT.length) * 70 + 1_200));
+    this.endCallTimer = setTimeout(() => {
+      void hangupCall(this.p.apiKey, this.p.providerCallId).catch((err: unknown) => {
+        this.p.logger.warn(
+          { voiceCallId: this.p.voiceCallId, err: toErrorInfo(err) },
+          'voice hangup failed'
+        );
+        this.ws?.close();
+      });
+    }, graceMs);
   }
 
   /** One caller turn per distinct transcription item (updated + completed share the id). */

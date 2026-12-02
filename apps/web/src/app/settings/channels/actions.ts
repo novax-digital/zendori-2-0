@@ -6,7 +6,11 @@ import { z } from 'zod';
 import {
   emailInboundConfigSchema,
   normalizeWidgetTheme,
+  parsePronunciations,
   sanitizeFontName,
+  VOICE_PRONUNCIATION_FROM_MAX,
+  VOICE_PRONUNCIATION_TO_MAX,
+  VOICE_PRONUNCIATIONS_MAX,
   sanitizeImageUrl,
   voiceChannelConfigSchema,
   whatsappTwilioConfigSchema,
@@ -28,6 +32,7 @@ import {
   type Channel,
   type PaymentGate,
 } from '@zendori/core';
+import type { ActionFormResult } from '@/components/ActionForm';
 import { channelFeeOf, formatChannelFee, loadChannelFees } from '@/lib/channel-fees';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { DEFAULT_THEME, generatePublicToken } from '@/lib/widget/session';
@@ -797,6 +802,21 @@ export async function createWhatsappTwilioChannel(formData: FormData): Promise<v
 
 // --- voice channel agent settings (Phase 9) --------------------------------------
 
+/** What is wrong with the pronunciation list, in the form's words. */
+function pronunciationError(
+  line: number,
+  reason: 'no_equals' | 'empty_side' | 'too_long' | 'too_many'
+): string {
+  switch (reason) {
+    case 'too_many':
+      return `Aussprache: höchstens ${VOICE_PRONUNCIATIONS_MAX} Einträge.`;
+    case 'too_long':
+      return `Aussprache, Zeile ${line}: das Wort darf höchstens ${VOICE_PRONUNCIATION_FROM_MAX}, die Aussprache höchstens ${VOICE_PRONUNCIATION_TO_MAX} Zeichen haben.`;
+    default:
+      return `Aussprache, Zeile ${line}: bitte als „Schreibweise = Aussprache“ eintragen, z. B. „Zendori = Sendori“.`;
+  }
+}
+
 const updateVoiceSettingsSchema = z.object({
   org: z.uuid(),
   channelId: z.uuid(),
@@ -808,6 +828,14 @@ const updateVoiceSettingsSchema = z.object({
   languageHint: z.string().regex(/^[a-z]{2}(-[A-Za-z0-9]{2,8})?$/),
   keyterms: z.string().max(4000),
   speechSpeed: z.coerce.number().min(0.7).max(1.5),
+  /** Textarea "Schreibweise = Aussprache" (parsed below). */
+  pronunciations: z.string().max(12_000),
+  /** 0 = off (the form's "Aus"). */
+  idleCheckSeconds: z.coerce
+    .number()
+    .int()
+    .refine((value) => value === 0 || (value >= 5 && value <= 60)),
+  reasoning: z.enum(['high', 'none']),
   transferNumber: z
     .string()
     .regex(/^\+[1-9]\d{6,15}$/)
@@ -821,7 +849,9 @@ const updateVoiceSettingsSchema = z.object({
  * and preserved via read-modify-write. Behavioral config (mode/identity) lives
  * on the assigned agent (0011) — edited under settings/agents.
  */
-export async function updateVoiceChannelSettings(formData: FormData): Promise<void> {
+export async function updateVoiceChannelSettings(
+  formData: FormData
+): Promise<ActionFormResult> {
   const errorText = 'Voice-Einstellungen konnten nicht gespeichert werden.';
   const parsed = updateVoiceSettingsSchema.safeParse({
     org: formData.get('org'),
@@ -833,16 +863,16 @@ export async function updateVoiceChannelSettings(formData: FormData): Promise<vo
     languageHint: textField(formData.get('languageHint')) || 'de',
     keyterms: textField(formData.get('keyterms')),
     speechSpeed: textField(formData.get('speechSpeed')) || '1.0',
+    pronunciations: textField(formData.get('pronunciations')),
+    idleCheckSeconds: textField(formData.get('idleCheckSeconds')) || '0',
+    reasoning: textField(formData.get('reasoning')) || 'high',
     transferNumber: textField(formData.get('transferNumber')),
     recordingEnabled: formData.get('recordingEnabled') === 'on',
   });
   if (!parsed.success) {
-    redirect(
-      channelsUrl(textField(formData.get('org')), {
-        error:
-          'Bitte Eingaben prüfen (Transfer-Nummer als +49…, Sprechtempo zwischen 0,7 und 1,5).',
-      }, returnToOf(formData))
-    );
+    return {
+      error: 'Bitte Eingaben prüfen (Transfer-Nummer als +49…, Sprechtempo zwischen 0,7 und 1,5).',
+    };
   }
   const {
     org,
@@ -854,9 +884,17 @@ export async function updateVoiceChannelSettings(formData: FormData): Promise<vo
     languageHint,
     keyterms,
     speechSpeed,
+    pronunciations,
+    idleCheckSeconds,
+    reasoning,
     transferNumber,
     recordingEnabled,
   } = parsed.data;
+
+  const pronunciationList = parsePronunciations(pronunciations);
+  if (!pronunciationList.ok) {
+    return { error: pronunciationError(pronunciationList.line, pronunciationList.reason) };
+  }
 
   const supabase = await createSupabaseServerClient();
 
@@ -874,9 +912,7 @@ export async function updateVoiceChannelSettings(formData: FormData): Promise<vo
     .maybeSingle();
   const memberRole = (memberRow as { role: string } | null)?.role;
   if (memberRole !== 'owner' && memberRole !== 'admin') {
-    redirect(
-      channelsUrl(org, { error: 'Nur Inhaber und Admins können die Voice-Einstellungen ändern.' }, returnToOf(formData))
-    );
+    return { error: 'Nur Inhaber und Admins können die Voice-Einstellungen ändern.' };
   }
 
   const { data: channelRow } = await supabase
@@ -887,11 +923,11 @@ export async function updateVoiceChannelSettings(formData: FormData): Promise<vo
     .maybeSingle();
   const channel = channelRow as { id: string; type: string; config: unknown } | null;
   if (!channel || channel.type !== 'voice') {
-    redirect(channelsUrl(org, { error: errorText }, returnToOf(formData)));
+    return { error: errorText };
   }
   const existing = voiceChannelConfigSchema.safeParse(channel.config);
   if (!existing.success) {
-    redirect(channelsUrl(org, { error: errorText }, returnToOf(formData)));
+    return { error: errorText };
   }
 
   const keytermList = keyterms
@@ -908,6 +944,9 @@ export async function updateVoiceChannelSettings(formData: FormData): Promise<vo
     languageHint,
     keyterms: keytermList,
     speechSpeed,
+    pronunciations: pronunciationList.list,
+    idleCheckSeconds: idleCheckSeconds === 0 ? undefined : idleCheckSeconds,
+    reasoning,
     transferNumber: transferNumber || undefined,
     recordingEnabled,
   };
@@ -915,7 +954,7 @@ export async function updateVoiceChannelSettings(formData: FormData): Promise<vo
   // keys a newer worker/provisioning version wrote are preserved (zod strips).
   const validation = voiceChannelConfigSchema.safeParse({ ...existing.data, ...overrides });
   if (!validation.success) {
-    redirect(channelsUrl(org, { error: errorText }, returnToOf(formData)));
+    return { error: errorText };
   }
   const nextConfig: Record<string, unknown> = {
     ...(channel.config as Record<string, unknown>),
@@ -926,6 +965,7 @@ export async function updateVoiceChannelSettings(formData: FormData): Promise<vo
   if (!overrides.greeting) delete nextConfig.greeting;
   if (!overrides.farewell) delete nextConfig.farewell;
   if (!overrides.transferNumber) delete nextConfig.transferNumber;
+  if (!overrides.idleCheckSeconds) delete nextConfig.idleCheckSeconds;
   delete nextConfig.agentMode;
   delete nextConfig.instructions;
 
@@ -936,11 +976,13 @@ export async function updateVoiceChannelSettings(formData: FormData): Promise<vo
     .eq('id', channelId)
     .select('id');
   if (error || !data || data.length === 0) {
-    redirect(channelsUrl(org, { error: errorText }, returnToOf(formData)));
+    return { error: errorText };
   }
 
   revalidatePath('/settings/channels');
-  redirect(channelsUrl(org, { notice: 'Voice-Einstellungen gespeichert.' }, returnToOf(formData)));
+  // Answer with data, the browser loads the page anew (CLAUDE.md §12: a
+  // redirect back to this page left it blank in the production build).
+  return { go: channelsUrl(org, { notice: 'Voice-Einstellungen gespeichert.' }, returnToOf(formData)) };
 }
 
 // --- delete a channel (owner 2026-07-24) -------------------------------------------

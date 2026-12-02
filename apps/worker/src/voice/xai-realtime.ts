@@ -17,6 +17,15 @@ export const sessionCreatedSchema = z.object({
 });
 
 /**
+ * Silence check-in fired (turn_detection.idle_timeout_ms). xAI commits the
+ * silent buffer as a caller item (`item_id`) and starts a response itself.
+ */
+export const idleTimeoutSchema = z.object({
+  type: z.literal('input_audio_buffer.timeout_triggered'),
+  item_id: z.string().optional(),
+});
+
+/**
  * xAI delta vs OpenAI: the user-speech transcript event is renamed to
  * `...updated` and its `transcript` is CUMULATIVE (full text so far), not an
  * appended fragment. Keep only the latest value per item_id.
@@ -75,11 +84,15 @@ export const errorEventSchema = z.object({
 export interface SessionConfig {
   instructions: string;
   voice: string;
+  /** Grok Voice 3.0: 'high' (xAI default) thinks before answering, 'none' answers at once. */
   reasoning?: { effort: 'high' | 'none' };
   turn_detection: {
     type: 'server_vad';
+    /** Silence check-in: xAI emits input_audio_buffer.timeout_triggered and answers on its own. */
     idle_timeout_ms?: number;
   };
+  /** Speech-only word replacements (pronunciation); the transcript keeps the original. */
+  replace?: Record<string, string>;
   audio: {
     input: {
       // Live-gate: no format on call-attached sessions — the SIP bridge owns

@@ -7,8 +7,10 @@ import {
   callbackNumberRule,
   EMAIL_CAPTURE_RULE,
   formatPhoneForSpeech,
+  IDLE_RULE,
   intakeFieldRules,
   intakeFieldsPhrase,
+  pronunciationMap,
   type VoiceAgentBehavior,
 } from '../src/voice/session-config.js';
 import { callbackIntakeStep } from '../src/voice/tools.js';
@@ -26,6 +28,8 @@ const CONFIG: VoiceChannelConfig = {
   languageHint: 'de',
   keyterms: [],
   speechSpeed: 1.0,
+  pronunciations: [],
+  reasoning: 'high',
   maxCallSeconds: 900,
   connectionState: 'active',
 };
@@ -374,5 +378,42 @@ describe('no promise without the tool (owner test 2026-09-04)', () => {
     expect(session.instructions).toContain('Versprich NIEMALS im Freitext, dass sich jemand meldet oder zurückruft');
     expect(session.instructions).toContain('rufe handoff_human auf, BEVOR du dem Anrufer antwortest');
     expect(session.instructions).toContain('gilt das als „nichts gefunden" — auch wenn Treffer zurückkamen');
+  });
+});
+
+// Grok Voice 3.0 options (2026-12-02): sent only when set, so a channel that
+// does not use them keeps exactly the session it had.
+describe('voice options: reasoning, silence check-in, pronunciation', () => {
+  it('defaults send none of them', () => {
+    const session = buildSessionConfig(CONFIG, agentWith({ mode: 'answer' }), CONTEXT);
+    expect(session.reasoning).toBeUndefined();
+    expect(session.turn_detection).toEqual({ type: 'server_vad' });
+    expect(session.replace).toBeUndefined();
+    expect(session.instructions).not.toContain(IDLE_RULE);
+  });
+
+  it('maps the channel settings onto the xAI fields', () => {
+    const session = buildSessionConfig(
+      {
+        ...CONFIG,
+        reasoning: 'none',
+        idleCheckSeconds: 12,
+        pronunciations: [
+          { from: 'Zendori', to: 'Sendori' },
+          { from: 'GmbH', to: 'Geh Em Beh Ha' },
+        ],
+      },
+      agentWith({ mode: 'answer' }),
+      CONTEXT
+    );
+    expect(session.reasoning).toEqual({ effort: 'none' });
+    expect(session.turn_detection).toEqual({ type: 'server_vad', idle_timeout_ms: 12_000 });
+    expect(session.replace).toEqual({ Zendori: 'Sendori', GmbH: 'Geh Em Beh Ha' });
+    // the model is told how to check in (instead of greeting again)
+    expect(session.instructions).toContain(IDLE_RULE);
+  });
+
+  it('pronunciationMap is null for an empty list', () => {
+    expect(pronunciationMap([])).toBeNull();
   });
 });

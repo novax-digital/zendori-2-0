@@ -1,20 +1,54 @@
 // Operator CLI (Phase 9): generates the voice-preview samples for the channel
 // settings UI ("Stimme → Anhören"). For each xAI voice it opens a plain
 // realtime WebSocket session (NOT call-attached — setting formats is fine
-// here), asks the model to speak a fixed German sentence and writes the audio
-// as WAV to apps/web/public/voice-samples/<voice>.wav.
+// here) on the model calls use, asks it to speak a fixed German sentence and
+// writes the audio as MP3 to apps/web/public/voice-samples/<voice>.mp3
+// (~60 kB instead of ~370 kB as WAV — 28 voices are committed).
 //
-// Usage (from apps/worker, .env at repo root):
+// Usage (from apps/worker, .env at repo root; needs `lame`, brew install lame):
 //   npx tsx --env-file=../../.env scripts/generate-voice-samples.ts [--voices eve,ara]
 //     [--text "Eigener Testsatz"] [--out custom-name]   (--out needs exactly one voice)
 //
 // Required env: XAI_API_KEY. Optional: XAI_API_BASE.
 
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import WebSocket from 'ws';
 
-const VOICES = ['eve', 'ara', 'rex', 'sal', 'leo'];
+/** The xAI stock voices (GET /v1/tts/voices, 2026-12-02) — same list as VoicePicker. */
+const VOICES = [
+  'ara',
+  'aurora',
+  'carina',
+  'celeste',
+  'eve',
+  'iris',
+  'liora',
+  'luna',
+  'ursa',
+  'altair',
+  'atlas',
+  'castor',
+  'cosmo',
+  'helios',
+  'helix',
+  'kepler',
+  'leo',
+  'lumen',
+  'lux',
+  'naksh',
+  'orion',
+  'perseus',
+  'rex',
+  'rigel',
+  'sal',
+  'sirius',
+  'zagan',
+  'zenith',
+];
+/** Phone calls run on xAI's default model; SIP sessions cannot pick one. */
+const MODEL = 'grok-voice-3.0';
 // Code-switching sentence on purpose: German with embedded English product
 // terms — exactly the hard case the voice must handle on real calls.
 const SAMPLE_TEXT =
@@ -29,6 +63,20 @@ function apiBase(): string {
     /^http/,
     'ws'
   );
+}
+
+/** 16-bit mono PCM → MP3 (mono, 64 kbit/s) via lame. */
+function pcm16ToMp3(pcm: Buffer, sampleRate: number): Buffer {
+  const result = spawnSync('lame', ['--quiet', '-m', 'm', '-b', '64', '-', '-'], {
+    input: pcm16ToWav(pcm, sampleRate),
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (result.error || result.status !== 0) {
+    throw new Error(
+      `lame failed: ${result.error?.message ?? result.stderr.toString().slice(0, 200)}`
+    );
+  }
+  return result.stdout;
 }
 
 /** Minimal 16-bit mono PCM → WAV wrapper. */
@@ -68,7 +116,7 @@ async function generateSample(
   outName: string
 ): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const ws = new WebSocket(`${apiBase()}/v1/realtime`, {
+    const ws = new WebSocket(`${apiBase()}/v1/realtime?model=${MODEL}`, {
       headers: { Authorization: `Bearer ${apiKey}` },
     });
     const chunks: Buffer[] = [];
@@ -88,13 +136,17 @@ async function generateSample(
         reject(new Error('no audio received'));
         return;
       }
-      const wav = pcm16ToWav(Buffer.concat(chunks), sampleRate ?? DEFAULT_SAMPLE_RATE);
-      const file = path.join(OUT_DIR, `${outName}.wav`);
-      writeFileSync(file, wav);
-      console.log(
-        `  ${outName}: ${(wav.length / 1024).toFixed(0)} kB @ ${sampleRate ?? DEFAULT_SAMPLE_RATE} Hz → ${file}`
-      );
-      resolve();
+      try {
+        const mp3 = pcm16ToMp3(Buffer.concat(chunks), sampleRate ?? DEFAULT_SAMPLE_RATE);
+        const file = path.join(OUT_DIR, `${outName}.mp3`);
+        writeFileSync(file, mp3);
+        console.log(
+          `  ${outName}: ${(mp3.length / 1024).toFixed(0)} kB @ ${sampleRate ?? DEFAULT_SAMPLE_RATE} Hz → ${file}`
+        );
+        resolve();
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
     }
 
     function fail(err: Error): void {
@@ -135,7 +187,7 @@ async function generateSample(
         ws.send(
           JSON.stringify({
             type: 'response.create',
-            response: { instructions: `Sprich genau diesen Satz, nichts anderes: "${SAMPLE_TEXT}"` },
+            response: { instructions: `Sprich genau diesen Satz, nichts anderes: "${text}"` },
           })
         );
         return;

@@ -304,6 +304,8 @@ describe('voice: tool definitions', () => {
     languageHint: 'de',
     keyterms: [],
     speechSpeed: 1.0,
+    pronunciations: [],
+    reasoning: 'high',
   } as unknown as VoiceChannelConfig;
   const AGENT = {
     identity: null,

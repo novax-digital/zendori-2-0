@@ -119,6 +119,63 @@ export type WhatsAppChannelConfig = z.infer<typeof whatsappChannelConfigSchema>;
 export type WhatsAppTwilioConfig = z.infer<typeof whatsappTwilioConfigSchema>;
 export type WhatsAppMetaConfig = z.infer<typeof whatsappMetaConfigSchema>;
 
+// --- voice: pronunciation list ---------------------------------------------------
+// xAI documents no limits for the realtime `replace` map (TTS: 200 entries,
+// key 100, value 128 chars) — we stay well inside them.
+export const VOICE_PRONUNCIATIONS_MAX = 50;
+export const VOICE_PRONUNCIATION_FROM_MAX = 100;
+export const VOICE_PRONUNCIATION_TO_MAX = 128;
+
+export interface VoicePronunciation {
+  from: string;
+  to: string;
+}
+
+/** The settings textarea: one line per word, "Schreibweise = Aussprache". */
+export function formatPronunciations(list: VoicePronunciation[]): string {
+  return list.map((p) => `${p.from} = ${p.to}`).join('\n');
+}
+
+export type PronunciationParseResult =
+  | { ok: true; list: VoicePronunciation[] }
+  | {
+      ok: false;
+      /** 1-based line of the problem; 0 for the whole list. */
+      line: number;
+      reason: 'no_equals' | 'empty_side' | 'too_long' | 'too_many';
+    };
+
+/**
+ * Parses the textarea. Empty lines are skipped; a word listed twice
+ * (case-insensitive, as xAI matches) keeps its last pronunciation.
+ */
+export function parsePronunciations(text: string): PronunciationParseResult {
+  const list: VoicePronunciation[] = [];
+  const lines = text.split(/\r?\n/);
+  for (const [index, raw] of lines.entries()) {
+    const line = raw.trim();
+    if (line.length === 0) continue;
+    const at = line.indexOf('=');
+    if (at < 0) return { ok: false, line: index + 1, reason: 'no_equals' };
+    const from = line.slice(0, at).trim().replace(/\s+/g, ' ');
+    const to = line
+      .slice(at + 1)
+      .trim()
+      .replace(/\s+/g, ' ');
+    if (from.length === 0 || to.length === 0) {
+      return { ok: false, line: index + 1, reason: 'empty_side' };
+    }
+    if (from.length > VOICE_PRONUNCIATION_FROM_MAX || to.length > VOICE_PRONUNCIATION_TO_MAX) {
+      return { ok: false, line: index + 1, reason: 'too_long' };
+    }
+    const same = list.findIndex((p) => p.from.toLowerCase() === from.toLowerCase());
+    if (same >= 0) list.splice(same, 1);
+    list.push({ from, to });
+  }
+  if (list.length > VOICE_PRONUNCIATIONS_MAX) return { ok: false, line: 0, reason: 'too_many' };
+  return { ok: true, list };
+}
+
 /** Voice via xAI Grok Voice + Twilio SIP (Phase 9). One Twilio number per org. */
 export const voiceChannelConfigSchema = z.object({
   type: z.literal('voice'),
@@ -147,7 +204,7 @@ export const voiceChannelConfigSchema = z.object({
    *  hangup — the farewell is deterministic, never left to the model (owner
    *  2026-07-24: calls must not end abruptly). Absent = German default text. */
   farewell: z.string().max(500).optional(),
-  /** eve|ara|rex|sal|leo or a custom voice id. */
+  /** One of the xAI stock voices (VoicePicker in apps/web) or a custom voice id. */
   voice: z.string().default('eve'),
   /** BCP-47 ASR language hint — doubles as the conversation language (the
    *  session prompt instructs the model to converse in this language). */
@@ -155,6 +212,30 @@ export const voiceChannelConfigSchema = z.object({
   /** Brand/product names improving German ASR (xAI: max 100 × 50 chars). */
   keyterms: z.array(z.string().max(50)).max(100).default([]),
   speechSpeed: z.number().min(0.7).max(1.5).default(1.0),
+  /**
+   * How the voice SAYS a word (xAI session `replace`): "Zendori" → "Sendori".
+   * Speech only — the transcript keeps the written form (live-checked
+   * 2026-12-02). xAI matches whole words, case-insensitive, longest first.
+   */
+  pronunciations: z
+    .array(
+      z.object({
+        from: z.string().trim().min(1).max(VOICE_PRONUNCIATION_FROM_MAX),
+        to: z.string().trim().min(1).max(VOICE_PRONUNCIATION_TO_MAX),
+      })
+    )
+    .max(VOICE_PRONUNCIATIONS_MAX)
+    .default([]),
+  /**
+   * Silence check-in (xAI `turn_detection.idle_timeout_ms`): after this many
+   * seconds without the caller speaking, the assistant asks whether they are
+   * still there; the third time in a row it says goodbye and hangs up.
+   * Absent = off (xAI default).
+   */
+  idleCheckSeconds: z.number().int().min(5).max(60).optional(),
+  /** xAI `reasoning.effort`: 'high' thinks before answering (xAI default),
+   *  'none' answers right away — faster, less careful. */
+  reasoning: z.enum(['high', 'none']).default('high'),
   /** tel:+E164 live-transfer target; absent ⇒ callback-ticket handoff only. */
   transferNumber: z.string().optional(),
   maxCallSeconds: z.number().int().positive().default(900),

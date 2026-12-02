@@ -300,6 +300,16 @@ const STYLE_RULES = `Aussprache und Anrede:
 - Nenne niemals Ticketnummern, IDs, Kennungen oder Referenzen — es gibt keine, die der Anrufer bräuchte. „Ihr Anliegen ist aufgenommen" genügt.`;
 
 /**
+ * Silence check-in (config.idleCheckSeconds): xAI answers a silent stretch
+ * with an empty caller turn. Without a rule the model greeted again ("Guten
+ * Tag! Wie kann ich Ihnen helfen?", live 2026-12-02). The hard stop after
+ * IDLE_CHECKS_BEFORE_HANGUP check-ins is the session's job (call-session.ts).
+ */
+export const IDLE_RULE = `Stille in der Leitung:
+- Sagt der Anrufer eine Weile nichts, bekommst du eine leere Eingabe. Frag dann kurz und freundlich nach, ob er noch da ist (z. B. „Sind Sie noch da?“). Begrüße ihn NICHT erneut und fang kein neues Thema an.
+- Bleibt es still, beendet das System das Gespräch selbst — verabschiede dich deshalb nicht von dir aus.`;
+
+/**
  * Conversation language: languageHint doubles as the call language. The
  * instructions themselves stay German (the model follows them regardless);
  * this block pins which language is SPOKEN. Unknown hints fall back to the
@@ -515,6 +525,17 @@ export interface VoiceAgentBehavior {
   actions?: VoiceActionTool[];
 }
 
+/**
+ * The xAI `replace` map (speech only — the transcript keeps the written word).
+ * null when the channel has no pronunciations.
+ */
+export function pronunciationMap(
+  list: VoiceChannelConfig['pronunciations']
+): Record<string, string> | null {
+  if (list.length === 0) return null;
+  return Object.fromEntries(list.map((p) => [p.from, p.to]));
+}
+
 /** Builds the session.update payload from channel config + assigned agent. */
 export function buildSessionConfig(
   config: VoiceChannelConfig,
@@ -558,6 +579,7 @@ export function buildSessionConfig(
     template.replaceAll('{company}', context.companyName),
     languageRules(config.languageHint),
     STYLE_RULES,
+    ...(config.idleCheckSeconds ? [IDLE_RULE] : []),
     ...(actions.length > 0 ? [actionToolRules(actions)] : []),
   ];
   if (agent.identity && agent.identity.trim().length > 0) {
@@ -604,10 +626,18 @@ export function buildSessionConfig(
           END_CALL_TOOL,
         ];
 
+  // Grok Voice 3.0 options (2026-12-02) are sent ONLY when set, so a channel
+  // that does not use them gets exactly the session it always got.
+  const replace = pronunciationMap(config.pronunciations);
   return {
     instructions: parts.join('\n\n'),
     voice: config.voice,
-    turn_detection: { type: 'server_vad' },
+    ...(config.reasoning !== 'high' ? { reasoning: { effort: config.reasoning } } : {}),
+    turn_detection: {
+      type: 'server_vad',
+      ...(config.idleCheckSeconds ? { idle_timeout_ms: config.idleCheckSeconds * 1000 } : {}),
+    },
+    ...(replace ? { replace } : {}),
     // Live-gate finding (2026-07-15): NEVER set audio formats on a call-attached
     // session. The SIP bridge negotiates G.711 with the carrier itself; forcing
     // audio/pcmu@8000 made the model emit μ-law the bridge re-encoded as PCM —

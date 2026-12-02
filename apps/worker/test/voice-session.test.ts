@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer, type WebSocket as ServerSocket } from 'ws';
 import type { Logger, SupabaseClient } from '@zendori/core';
 import type { VoiceChannelConfig } from '@zendori/channels';
-import { CallSession, TICKET_FILLER_TEXTS, TOOL_FILLER_TEXTS } from '../src/voice/call-session.js';
+import {
+  CallSession,
+  GOODBYE_SILENCE_TEXT,
+  IDLE_CHECKS_BEFORE_HANGUP,
+  TICKET_FILLER_TEXTS,
+  TOOL_FILLER_TEXTS,
+} from '../src/voice/call-session.js';
 
 // Drives a real CallSession against an in-process mock xAI WebSocket server:
 // scripted event sequences verify the greeting handshake, the CUMULATIVE
@@ -96,6 +102,8 @@ const CONFIG: VoiceChannelConfig = {
   languageHint: 'de',
   keyterms: [],
   speechSpeed: 1.0,
+  pronunciations: [],
+  reasoning: 'high',
   maxCallSeconds: 900,
   connectionState: 'active',
 };
@@ -1161,5 +1169,87 @@ describe('CallSession protocol', () => {
         (u) => u.table === 'voice_calls' && u.patch.ended_reason === 'reconnect_failed'
       )
     ).toBeUndefined();
+  });
+
+  // Silence check-in (config.idleCheckSeconds): xAI asks on its own after each
+  // silence; the session ends the call after the last allowed check-in.
+  async function silentTurn(n: number): Promise<void> {
+    serverSend({ type: 'input_audio_buffer.timeout_triggered', item_id: `idle-${n}` });
+    serverSend({ type: 'response.created' });
+    serverSend({ type: 'response.output_audio_transcript.delta', delta: 'Sind Sie noch da?' });
+    serverSend({ type: 'response.done' });
+  }
+  const silenceGoodbye = () =>
+    received.find(
+      (e) =>
+        e.type === 'conversation.item.create' &&
+        (e as { item?: { content?: { text?: string }[] } }).item?.content?.[0]?.text ===
+          GOODBYE_SILENCE_TEXT
+    );
+
+  it('silence: after the last check-in the call says goodbye and hangs up (caller_silent)', async () => {
+    const fake = makeFakeSupabase();
+    startSession(fake);
+    await completeHandshake();
+
+    for (let n = 1; n < IDLE_CHECKS_BEFORE_HANGUP; n += 1) await silentTurn(n);
+    // the check-ins before the last one keep the call open
+    await new Promise((r) => setTimeout(r, 120));
+    expect(silenceGoodbye()).toBeUndefined();
+    expect(fetchCalls.some((c) => c.url.includes('/hangup'))).toBe(false);
+
+    await silentTurn(IDLE_CHECKS_BEFORE_HANGUP);
+    await waitFor(() => silenceGoodbye());
+    await waitFor(() =>
+      fetchCalls.find((c) => c.url.includes('/v1/realtime/calls/call-abc/hangup'))
+    );
+    serverSocket?.close();
+    const final = await waitFor(() =>
+      fake.updates.find((u) => u.table === 'voice_calls' && u.patch.status === 'completed')
+    );
+    expect(final.patch.ended_reason).toBe('caller_silent');
+    // the silent buffers never became caller messages
+    expect(
+      fake.inserts.filter((i) => i.table === 'messages' && i.row.sender_type === 'contact')
+    ).toHaveLength(0);
+  });
+
+  it('silence: caller speech in between starts the count over', async () => {
+    const fake = makeFakeSupabase();
+    startSession(fake);
+    await completeHandshake();
+
+    for (let n = 1; n < IDLE_CHECKS_BEFORE_HANGUP; n += 1) await silentTurn(n);
+    serverSend({
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'caller-1',
+      transcript: 'Ja, ich bin noch da.',
+    });
+    for (let n = 10; n < 10 + IDLE_CHECKS_BEFORE_HANGUP - 1; n += 1) await silentTurn(n);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(silenceGoodbye()).toBeUndefined();
+    expect(fetchCalls.some((c) => c.url.includes('/hangup'))).toBe(false);
+  });
+
+  it('silence: a transcription event for a silent buffer is not a caller turn', async () => {
+    const fake = makeFakeSupabase();
+    startSession(fake);
+    await completeHandshake();
+
+    serverSend({ type: 'input_audio_buffer.timeout_triggered', item_id: 'idle-x' });
+    serverSend({
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'idle-x',
+      transcript: 'hm',
+    });
+    serverSend({ type: 'response.created' });
+    serverSend({ type: 'response.output_audio_transcript.delta', delta: 'Sind Sie noch da?' });
+    serverSend({ type: 'response.done' });
+    await waitFor(() =>
+      fake.inserts.find((i) => i.table === 'messages' && i.row.content === 'Sind Sie noch da?')
+    );
+    expect(
+      fake.inserts.filter((i) => i.table === 'messages' && i.row.sender_type === 'contact')
+    ).toHaveLength(0);
   });
 });

@@ -1034,6 +1034,11 @@ a.btn:hover {
 .page-notice {
   margin-bottom: var(--space-6);
 }
+/* ActionForm's error on a long form without its own gap (Kanal → Sprachassistent);
+   inside a .stack the gap already spaces it */
+form:not(.stack) > .action-form-error {
+  margin-bottom: var(--space-6);
+}
 /* a muted footnote under a table or a list of sections */
 .page-note {
   max-width: 44rem;
