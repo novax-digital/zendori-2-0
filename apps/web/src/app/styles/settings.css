@@ -138,3 +138,30 @@
     align-items: flex-start;
   }
 }
+
+/* --- Telefonnummern: request dialog (settings/phone-numbers) ---------------------
+   The kind of number is a radio group; what depends on the choice is switched in
+   CSS (no script): the area code field only for a landline number, and the cost
+   line of the chosen kind. */
+.pn-price {
+  float: right;
+  margin-left: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.pn-form:has(input[name='numberType'][value='mobile']:checked) .pn-local-only,
+.pn-form:has(input[name='numberType'][value='mobile']:checked) .pn-cost-local,
+.pn-form:has(input[name='numberType'][value='local']:checked) .pn-cost-mobile {
+  display: none;
+}
+.pn-cost-list {
+  margin: 6px 0 8px;
+  padding-left: 18px;
+}
+.pn-cost-list li {
+  font-variant-numeric: tabular-nums;
+}
+.pn-costs p + p {
+  margin-top: 6px;
+}

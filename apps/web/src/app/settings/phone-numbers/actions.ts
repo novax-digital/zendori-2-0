@@ -3,7 +3,7 @@
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
-import { loadPaymentGate, phoneNumberTypeSchema } from '@zendori/core';
+import { loadPaymentGate, orderablePhoneNumberTypeSchema } from '@zendori/core';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 
 function textField(value: FormDataEntryValue | null): string {
@@ -27,7 +27,8 @@ function numbersUrl(
 
 const requestSchema = z.object({
   org: z.uuid(),
-  numberType: phoneNumberTypeSchema,
+  // local or mobile — the kinds Twilio has for Germany (no national 032 numbers)
+  numberType: orderablePhoneNumberTypeSchema,
   desiredRegion: z.string().max(120),
   note: z.string().max(500),
 });
@@ -48,7 +49,8 @@ export async function requestPhoneNumber(formData: FormData): Promise<void> {
     redirect(
       numbersUrl(textField(formData.get('org')), {
         panel: 'new',
-        error: 'Bitte Nummern-Typ wählen (Wunschregion/Notiz optional, max. 120/500 Zeichen).',
+        error:
+          'Bitte die Art der Nummer wählen (Vorwahl und Notiz optional, max. 120/500 Zeichen).',
       })
     );
   }
@@ -79,7 +81,8 @@ export async function requestPhoneNumber(formData: FormData): Promise<void> {
     org_id: org,
     number_type: numberType,
     status: 'requested',
-    desired_region: desiredRegion === '' ? null : desiredRegion,
+    // an area code means something for a landline number only
+    desired_region: desiredRegion === '' || numberType !== 'local' ? null : desiredRegion,
     note: note === '' ? null : note,
     requested_by: user.id,
   });

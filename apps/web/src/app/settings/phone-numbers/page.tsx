@@ -1,7 +1,13 @@
 import type { PhoneNumberStatus, PhoneNumberType } from '@zendori/core';
-import { canViewArea, isAdminRole } from '@zendori/core';
+import { OPERATOR_LOCAL_AREA, canViewArea, isAdminRole, loadOrgTestUsage } from '@zendori/core';
 import { requireActiveOrg } from '@/lib/org';
-import { formatChannelFee, loadChannelFees, loadNumberFees } from '@/lib/channel-fees';
+import {
+  formatChannelFee,
+  formatUnitPrice,
+  loadPhoneNumberCosts,
+  type PhoneNumberCosts,
+} from '@/lib/channel-fees';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { href } from '@/lib/href';
 import DismissibleBanners from '@/components/DismissibleBanners';
@@ -11,7 +17,7 @@ import Badge, { type BadgeTone } from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
 import Callout from '@/components/ui/Callout';
 import Drawer from '@/components/ui/Drawer';
-import { Field } from '@/components/ui/Field';
+import { Field, OptionGroup } from '@/components/ui/Field';
 import { EmptyState } from '@/components/ui/Layout';
 import PageHeader from '@/components/ui/PageHeader';
 import { requestPhoneNumber, withdrawPhoneNumberRequest } from './actions';
@@ -20,6 +26,12 @@ import { requestPhoneNumber, withdrawPhoneNumberRequest } from './actions';
 // Numbers are provisioned by the operator (Twilio purchase under the Novax
 // regulatory bundle + xAI registration); the customer redirects their public
 // number to the provisioned one (Rufumleitungs-Modell, §9).
+//
+// The request dialog says what the number costs before anything is ordered:
+// the monthly fee of the chosen kind, the telephony channel, the price of a
+// minute, and — in the test phase of a self-registered organization — that
+// switching the number on ends it. Only kinds Twilio really has are offered
+// (local and mobile; ORDERABLE_PHONE_NUMBER_TYPES).
 
 const PATH = '/settings/phone-numbers';
 
@@ -69,14 +81,21 @@ export default async function PhoneNumbersPage({
   if (!canViewArea(access, 'channels')) return <NoAccessPanel title="Telefonnummern" />;
   const orgName = orgs.find((o) => o.id === orgId)?.name ?? 'Organisation';
   const isOwner = isAdminRole(role);
-  // what a number and its telephony channel cost per month — shown in the
-  // request dialog, so nobody orders a number without knowing (0043 / 0045)
+  // what a number costs — shown in the request dialog, so nobody orders a
+  // number without knowing (0043 / 0045). The price tables and the test phase
+  // are read with the service role, behind the membership check above.
   const drawerRequested = panel === 'new';
-  const [numberFees, channelFees] =
-    drawerRequested && isOwner
-      ? await Promise.all([loadNumberFees(orgId), loadChannelFees(orgId)])
-      : [null, null];
-  const voiceFee = channelFees?.voice ?? 0;
+  let costs: PhoneNumberCosts | null = null;
+  let inTestPhase = false;
+  if (drawerRequested && isOwner) {
+    const admin = createSupabaseAdminClient();
+    const [loaded, testUsage] = await Promise.all([
+      loadPhoneNumberCosts(orgId),
+      admin ? loadOrgTestUsage(admin, orgId) : Promise.resolve(null),
+    ]);
+    costs = loaded;
+    inTestPhase = testUsage?.inTestPhase === true;
+  }
 
   const supabase = await createSupabaseServerClient();
   const [{ data: numberData }, { data: channelData }] = await Promise.all([
@@ -184,46 +203,69 @@ export default async function PhoneNumbersPage({
                   Abbrechen
                 </Button>
                 <Button type="submit" form="phone-number-form" variant="primary">
-                  Nummer beantragen
+                  Kostenpflichtig beantragen
                 </Button>
               </>
             }
           >
             <DismissibleBanners error={error} notice={notice} />
-            <Callout>
-              Zendori kauft und konfiguriert die Nummer für dich, inklusive Telefonie-Anbindung und
-              Voice-Kanal. Danach erscheint sie hier als „Aktiv“; du leitest deine bestehende Nummer
-              dorthin um oder nutzt die neue direkt. Stimme und Begrüßung stellst du am Voice-Kanal
-              ein.
-            </Callout>
-            {numberFees && (numberFees.landline > 0 || numberFees.mobile > 0 || voiceFee > 0) ? (
-              <Callout tone="warn" title="Kosten pro Monat (netto)">
-                Festnetz und National {formatChannelFee(numberFees.landline)} je Nummer, Mobilfunk{' '}
-                {formatChannelFee(numberFees.mobile)} je Nummer.
-                {voiceFee > 0
-                  ? ` Dazu kommt der Telefonie-Kanal mit ${formatChannelFee(voiceFee)} pro Monat.`
-                  : ''}{' '}
-                Berechnet wird jeder Monat, in dem die Nummer geschaltet ist.
-              </Callout>
-            ) : null}
-            <form id="phone-number-form" className="stack" action={requestPhoneNumber}>
+            <form id="phone-number-form" className="stack pn-form" action={requestPhoneNumber}>
               <input type="hidden" name="org" value={orgId} />
-              <Field label="Nummern-Typ" htmlFor="pn-type">
-                <select id="pn-type" name="numberType" defaultValue="local">
-                  <option value="local">Festnetz (Ortsnetz, z. B. 030 / 089)</option>
-                  <option value="mobile">Mobilfunk (015x/016x/017x)</option>
-                  <option value="national">National (032 — ortsunabhängig)</option>
-                </select>
-              </Field>
-              <Field label="Wunschregion (optional)" htmlFor="pn-region">
-                <input
-                  id="pn-region"
-                  name="desiredRegion"
-                  type="text"
-                  maxLength={120}
-                  placeholder="z. B. Berlin (030)"
-                />
-              </Field>
+              <p className="muted small">
+                Zendori kauft die Nummer und richtet sie für dich ein, mit Telefonie-Anbindung und
+                Voice-Kanal. Die meisten Unternehmen behalten ihre bekannte Rufnummer und leiten sie
+                auf die neue Nummer um, dann rufen deine Kunden wie gewohnt an.
+              </p>
+              <OptionGroup
+                label="Art der Nummer"
+                name="numberType"
+                value="local"
+                options={[
+                  {
+                    value: 'local',
+                    title: (
+                      <>
+                        Festnetz
+                        {costs ? (
+                          <span className="pn-price">
+                            {formatChannelFee(costs.numbers.landline)} / Monat
+                          </span>
+                        ) : null}
+                      </>
+                    ),
+                    help: `Eine Nummer mit Ortsvorwahl. Ohne weitere Unterlagen bekommst du eine Nummer aus ${OPERATOR_LOCAL_AREA.city} (0${OPERATOR_LOCAL_AREA.areaCode}), passend zum Umleiten. Die Vorwahl deines Standorts geht mit einem Nachweis deiner Firmenadresse dort.`,
+                  },
+                  {
+                    value: 'mobile',
+                    title: (
+                      <>
+                        Mobilfunk
+                        {costs ? (
+                          <span className="pn-price">
+                            {formatChannelFee(costs.numbers.mobile)} / Monat
+                          </span>
+                        ) : null}
+                      </>
+                    ),
+                    help: 'Eine Handynummer (015x, 016x, 017x), bundesweit und ohne Ortsvorwahl.',
+                  },
+                ]}
+              />
+              <div className="pn-local-only">
+                <Field
+                  label="Andere Vorwahl (optional)"
+                  htmlFor="pn-region"
+                  help={`Leer lassen für 0${OPERATOR_LOCAL_AREA.areaCode}. Für eine andere Vorwahl brauchen wir deinen Handelsregisterauszug oder deine Gewerbeanmeldung mit einer Adresse in diesem Ortsnetz; wir melden uns dafür bei dir.`}
+                >
+                  <input
+                    id="pn-region"
+                    name="desiredRegion"
+                    type="text"
+                    maxLength={120}
+                    placeholder="z. B. 030 (Berlin)"
+                  />
+                </Field>
+              </div>
               <Field label="Notiz an Zendori (optional)" htmlFor="pn-note">
                 <input
                   id="pn-note"
@@ -233,6 +275,34 @@ export default async function PhoneNumbersPage({
                   placeholder="z. B. Nummer für die Support-Hotline"
                 />
               </Field>
+              {costs ? (
+                <Callout tone="warn" title="Das kostet die Nummer (netto)" className="pn-costs">
+                  <ul className="pn-cost-list">
+                    <li className="pn-cost-local">
+                      Festnetznummer: {formatChannelFee(costs.numbers.landline)} pro Monat
+                    </li>
+                    <li className="pn-cost-mobile">
+                      Mobilfunknummer: {formatChannelFee(costs.numbers.mobile)} pro Monat
+                    </li>
+                    {costs.voiceChannelMonthly > 0 ? (
+                      <li>
+                        Telefonie-Kanal: {formatChannelFee(costs.voiceChannelMonthly)} pro Monat
+                      </li>
+                    ) : null}
+                    <li>Gespräche: {formatUnitPrice(costs.voiceMinute)} je Minute</li>
+                  </ul>
+                  <p>
+                    Berechnet ab dem Tag, an dem die Nummer geschaltet ist: die monatlichen Beträge
+                    für jeden Monat, in dem sie geschaltet ist, die Gespräche nach Verbrauch.
+                  </p>
+                  {inTestPhase ? (
+                    <p>
+                      <strong>Mit der Schaltung endet deine kostenlose Testphase.</strong> Ab dann
+                      werden auch die übrigen Kosten deines Kontos berechnet.
+                    </p>
+                  ) : null}
+                </Callout>
+              ) : null}
             </form>
           </Drawer>
         ) : null}

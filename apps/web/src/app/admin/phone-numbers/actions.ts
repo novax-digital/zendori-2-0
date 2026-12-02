@@ -3,7 +3,7 @@
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
-import { normalizeAreaCode, phoneNumberTypeSchema } from '@zendori/core';
+import { normalizeAreaCode, orderablePhoneNumberTypeSchema } from '@zendori/core';
 import { requirePlatformAdmin } from '@/lib/admin-auth';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 
@@ -40,7 +40,7 @@ const NO_SERVICE_ROLE = 'Service-Role ist serverseitig nicht konfiguriert.';
 const orderSchema = z.object({
   id: z.uuid(),
   channelName: z.string().trim().min(1, 'Bitte einen Kanalnamen angeben.').max(120),
-  numberType: phoneNumberTypeSchema,
+  numberType: orderablePhoneNumberTypeSchema,
   areaCode: z.string().max(20),
 });
 

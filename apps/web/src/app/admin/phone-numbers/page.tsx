@@ -1,4 +1,11 @@
-import { areaCodeFromWish, type PhoneNumberStatus, type PhoneNumberType } from '@zendori/core';
+import {
+  OPERATOR_LOCAL_AREA,
+  ORDERABLE_PHONE_NUMBER_TYPES,
+  areaCodeFromWish,
+  operatorCoversAreaCode,
+  type PhoneNumberStatus,
+  type PhoneNumberType,
+} from '@zendori/core';
 import { requirePlatformAdmin } from '@/lib/admin-auth';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { href } from '@/lib/href';
@@ -283,6 +290,18 @@ export default async function AdminPhoneNumbersPage({
           }
         >
           {error ? <Callout tone="danger">{error}</Callout> : null}
+          {ordering.number_type === 'local' && !operatorCoversAreaCode(orderAreaCode) ? (
+            <Callout
+              tone="warn"
+              title={`Vorwahl 0${orderAreaCode ?? ''}: unser Nachweis reicht nicht`}
+            >
+              Eine Ortsnetznummer braucht eine Adresse in ihrem Ortsnetz. Unser Bundle weist{' '}
+              {OPERATOR_LOCAL_AREA.city} (0{OPERATOR_LOCAL_AREA.areaCode}) nach, Twilio lehnt den
+              Kauf für diese Vorwahl ab. Entweder die Vorwahl leeren (dann 0
+              {OPERATOR_LOCAL_AREA.areaCode}) oder ein Bundle auf den Kunden anlegen
+              (docs/phase-9-voice.md, „Eigene Vorwahl“).
+            </Callout>
+          ) : null}
           <PropertyList>
             <Property label="Kunde">{orgName(ordering)}</Property>
             {ordering.desired_region ? (
@@ -308,7 +327,8 @@ export default async function AdminPhoneNumbersPage({
             </Field>
             <Field label="Nummerntyp" htmlFor="pn-type">
               <select id="pn-type" name="numberType" defaultValue={ordering.number_type}>
-                {(Object.keys(TYPE_LABELS) as PhoneNumberType[]).map((type) => (
+                {/* Twilio has no German national (032) numbers — not offered any more */}
+                {ORDERABLE_PHONE_NUMBER_TYPES.map((type) => (
                   <option key={type} value={type}>
                     {TYPE_LABELS[type]}
                   </option>

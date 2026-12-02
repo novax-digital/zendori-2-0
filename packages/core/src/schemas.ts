@@ -109,6 +109,30 @@ export const phoneNumberTypeSchema = z.enum(['local', 'mobile', 'national']);
 export type PhoneNumberType = z.infer<typeof phoneNumberTypeSchema>;
 
 /**
+ * The number types a customer can actually be given. Twilio offers German
+ * numbers only as `local` and `mobile` — there are no national (032) numbers
+ * (the search answers 404, checked 2026-12-02). `national` stays in the stored
+ * type for rows from before; it is not offered any more.
+ */
+export const ORDERABLE_PHONE_NUMBER_TYPES = ['local', 'mobile'] as const;
+export const orderablePhoneNumberTypeSchema = z.enum(ORDERABLE_PHONE_NUMBER_TYPES);
+export type OrderablePhoneNumberType = z.infer<typeof orderablePhoneNumberTypeSchema>;
+
+/**
+ * The local area our own regulatory bundle proves an address in (Novax Digital,
+ * Hannover). A local (geographic) German number needs an address inside its
+ * local area — so without the customer's own documents we can only give them
+ * a number from here. Another area code needs a bundle in the customer's name
+ * (docs/phase-9-voice.md, "Eigene Vorwahl").
+ */
+export const OPERATOR_LOCAL_AREA = { areaCode: '511', city: 'Hannover' } as const;
+
+/** Does our own bundle cover this area code (without trunk zero)? Empty = any number. */
+export function operatorCoversAreaCode(areaCode: string | null): boolean {
+  return areaCode === null || areaCode === OPERATOR_LOCAL_AREA.areaCode;
+}
+
+/**
  * Area code for automatic provisioning (0033 phone_numbers.area_code): German
  * area code WITHOUT the trunk zero. Accepts "0511", "511", "+49 511", "0049511".
  * Empty → null (no restriction); anything else unparsable → 'invalid'.

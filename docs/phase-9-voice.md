@@ -160,6 +160,72 @@ englischer Aussprache gesprochen — mit expliziter Beispielliste im Prompt.
   chat/test); leer = unbegrenzt, 0 = gesperrt. App-seitige Vorprüfung + BEFORE-INSERT-
   Trigger als Backstop.
 
+## Nummernarten, Kosten im Dialog, eigene Vorwahl (Stand 2026-12-02)
+
+**Was Twilio für Deutschland hat (live geprüft 2026-12-02):** nur **Festnetz (Ortsnetz)** und
+**Mobilfunk**. Nationale Nummern (032) gibt es nicht — die Suche antwortet 404. Der Typ
+`national` bleibt im gespeicherten Feld für alte Zeilen, angeboten wird er nicht mehr
+(`ORDERABLE_PHONE_NUMBER_TYPES` in `packages/core/src/schemas.ts`, Kundendialog und Admin).
+
+| Art | Was es ist | Nachweis |
+|---|---|---|
+| Festnetz (Ortsnetz) | Nummer mit Ortsvorwahl (z. B. 0511, 030). Anrufer sehen die Stadt. | **Adresse im Ortsnetz der Vorwahl** (kein Postfach), gleich der Adresse im Registerdokument |
+| Mobilfunk | Handynummer (015x/016x/017x), bundesweit, ohne Ortsbezug | Adresse irgendwo in Deutschland |
+
+Unser Festnetz-Bundle (Novax Digital, Hannover 30655) deckt deshalb **nur 0511** ab
+(`OPERATOR_LOCAL_AREA`). Für jede andere Vorwahl lehnt Twilio den Kauf ab. Der Admin-Dialog
+„Nummer bestellen“ warnt, wenn eine Festnetz-Anfrage eine andere Vorwahl wünscht.
+
+**Kundendialog „Nummer beantragen“** (`/settings/phone-numbers?panel=new`): beide Arten mit
+Monatspreis und einem Satz Erklärung; das Feld „Andere Vorwahl“ nur bei Festnetz; darunter
+„Das kostet die Nummer (netto)“ mit dem Betrag der gewählten Art, dem Telefonie-Kanal (wenn er
+etwas kostet), dem Preis je Gesprächsminute und dem Hinweis, ab wann berechnet wird — in der
+Testphase einer selbst angemeldeten Organisation zusätzlich „Mit der Schaltung endet deine
+kostenlose Testphase“. Der Knopf heißt „Kostenpflichtig beantragen“. Die Umschaltung zwischen
+den Arten läuft ohne Script (CSS `:has()`), die Preise kommen aus `loadPhoneNumberCosts()`
+(`apps/web/src/lib/channel-fees.ts`: Paket bzw. eigene Werte, sonst Einkauf; Minute aus der
+Verbrauchspreisliste, sonst Einkauf).
+
+**Empfehlung an Kunden:** die bekannte Nummer behalten und auf die Zendori-Nummer umleiten
+(Rufumleitung beim eigenen Telefonanbieter). Dann wählen Anrufer die gewohnte Nummer mit der
+eigenen Vorwahl, und die Zendori-Nummer kann eine 0511 sein — ohne Unterlagen.
+
+### Eigene Vorwahl (Sonderweg, heute von Hand)
+
+Will ein Kunde eine **neue** Festnetznummer mit der Vorwahl seines Standorts, braucht es ein
+Bundle mit **dem Kunden als Endnutzer**. Twilios Anforderungen für „Germany: Local - Business“
+(abgefragt 2026-12-02):
+
+- Firmenname, Registernummer (HRB, USt-ID oder Steuernummer), Website, Vor- und Nachname der
+  vertretungsberechtigten Person, deren geschäftliche E-Mail (Domain passend zur Firma)
+- **Ein Dokument reicht meist:** der **Handelsregisterauszug** deckt Registernummer, Firmenname
+  und Adresse ab. Ersatzweise Gewerbeanmeldung (Name + Adresse) plus Bestätigung des Finanzamts
+  (Steuernummer)
+- Die Adresse muss im Ortsnetz der Vorwahl liegen, darf kein Postfach sein und muss der Adresse
+  im Dokument entsprechen
+
+Ablauf für den Betreiber:
+
+1. Unterlagen und Angaben vom Kunden holen (per Mail; nicht in Zendori speichern).
+2. Twilio-Konsole → Regulatory Compliance → Bundles → neues Bundle „Germany: Local - Business“
+   mit dem Kunden als End-User, seiner Adresse und dem Dokument; einreichen und auf
+   `twilio-approved` warten.
+3. In der Twilio-Konsole eine freie Nummer mit der Vorwahl heraussuchen.
+4. Die Anfrage mit dem Skript erfüllen — **nicht** mit „Kostenpflichtig bestellen“ im Admin
+   (der Worker nimmt immer unser Bundle):
+
+   ```bash
+   cd apps/worker
+   TWILIO_BUNDLE_SID_LOCAL=<BU… des Kunden> APP_URL=https://app.zendori.ai \
+     npx tsx --env-file=../../.env scripts/provision-voice-number.ts \
+     --request <anfrage-uuid> --name "Telefon <Kunde>" --type local --number +4930…
+   ```
+
+   Die Adresse für den Kauf liest das Skript aus dem Bundle.
+
+Automatisch (Unterlagen im Dialog hochladen, Bundle über die Regulatory-Compliance-API, Status
+im Worker) ist **nicht gebaut** — Vorschlag beim Owner.
+
 ## Anruf-Ende (Live-Evidenz 2026-07-21)
 
 xAI schließt den WebSocket beim Auflegen des Anrufers **abnormal** (non-1000). Ablauf:

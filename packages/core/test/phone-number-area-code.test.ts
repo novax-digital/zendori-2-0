@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { areaCodeFromWish, normalizeAreaCode, phoneNumberStatusSchema } from '../src/schemas.js';
+import {
+  ORDERABLE_PHONE_NUMBER_TYPES,
+  areaCodeFromWish,
+  normalizeAreaCode,
+  operatorCoversAreaCode,
+  orderablePhoneNumberTypeSchema,
+  phoneNumberStatusSchema,
+  phoneNumberTypeSchema,
+} from '../src/schemas.js';
 
 // Admin → Telefonnummern (0033): the area code typed by the admin / derived
 // from the customer's wish, stored without the trunk zero.
@@ -42,5 +50,22 @@ describe('areaCodeFromWish', () => {
 describe('phoneNumberStatusSchema', () => {
   it('knows the 0033 failed state', () => {
     expect(phoneNumberStatusSchema.parse('failed')).toBe('failed');
+  });
+});
+
+describe('what a customer can order', () => {
+  it('offers local and mobile numbers only — Twilio has no German national (032) numbers', () => {
+    expect([...ORDERABLE_PHONE_NUMBER_TYPES]).toEqual(['local', 'mobile']);
+    expect(orderablePhoneNumberTypeSchema.safeParse('national').success).toBe(false);
+    // rows from before keep their type
+    expect(phoneNumberTypeSchema.safeParse('national').success).toBe(true);
+  });
+
+  it('our own bundle covers Hannover (0511) and "no wish" — nothing else', () => {
+    expect(operatorCoversAreaCode(null)).toBe(true);
+    expect(operatorCoversAreaCode('511')).toBe(true);
+    expect(operatorCoversAreaCode(normalizeAreaCode('0511') as string)).toBe(true);
+    expect(operatorCoversAreaCode('30')).toBe(false);
+    expect(operatorCoversAreaCode(areaCodeFromWish('Berlin (030)'))).toBe(false);
   });
 });
