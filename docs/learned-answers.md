@@ -25,9 +25,19 @@ Mensch antwortet in der Inbox
 → RAG findet die Paare ab der nächsten ähnlichen Frage
 ```
 
-Wichtig: Die Wissensdatenbank „Gelernte Antworten" muss unter Einstellungen →
-Agenten mit den Agenten **verknüpft** werden (owner-only, einmalig) — sonst wird
-sie von keiner KI durchsucht.
+Wichtig: Nur Agenten, die mit der Wissensdatenbank „Gelernte Antworten“ **verknüpft** sind,
+durchsuchen sie. Seit 02.12.2026:
+
+- Die Datenbank entsteht mit der ersten Freigabe und wird dabei **automatisch mit allen
+  Agenten verknüpft** — wenn ein Inhaber oder Admin freigibt (RLS: Agenten verknüpfen ist ihr
+  Recht). Gibt eine Mitarbeiterin mit Bearbeiten-Recht für Wissen frei, entsteht die Datenbank
+  ohne Verknüpfung.
+- Die Seite „Gelernte Antworten“ zeigt, welche Agenten sie noch nicht nutzen, und Inhabern und
+  Admins den Knopf **„Mit allen Agenten verknüpfen“** (`linkLearnedToAllAgents`,
+  `apps/web/src/lib/learned-answers.ts`). Sind alle verknüpft: „Alle Agenten nutzen die gelernten
+  Antworten (…)“.
+- Neue Agenten werden beim Anlegen ohnehin mit allen vorhandenen Datenbanken verknüpft. Einzeln
+  geht es weiter im Agenten-Editor → Reiter „Wissen“.
 
 ## DSGVO-Design
 
@@ -77,8 +87,9 @@ sie von keiner KI durchsucht.
 5. Erwartung: KB „Gelernte Antworten" existiert mit Quelle
    `gelernte-antworten.csv` (Status „Ausstehend" → „Indiziert"), Textbausteine
    zeigen `Frage:/Antwort:`-Paar mit „Quelle: gelernte-antworten"-Kopfzeile.
-6. KB unter Einstellungen → Agenten mit dem Test-Agenten verknüpfen, dieselbe
-   Frage neu stellen (neue Konversation) → der Draft zitiert die gelernte Antwort.
+6. Erwartung (als Inhaber freigegeben): Die Seite zeigt „Alle Agenten nutzen die gelernten
+   Antworten (…)“. Sonst „Mit allen Agenten verknüpfen“ klicken. Dieselbe Frage neu stellen
+   (neue Konversation) → der Draft zitiert die gelernte Antwort.
 7. Entwurf-Korrektur-Pfad: In einer Bot-Konversation einen Vorschlag über
    „Bearbeiten" inhaltlich ändern und senden → neuer Vorschlag mit Quelle
    „Korrigierter KI-Entwurf".

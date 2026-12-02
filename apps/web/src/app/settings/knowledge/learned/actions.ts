@@ -10,13 +10,18 @@
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
-import type { SupabaseClient } from '@zendori/core';
+import { isAdminRole, type OrgRole, type SupabaseClient } from '@zendori/core';
+import type { ActionFormResult } from '@/components/ActionForm';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { requireAreaEdit } from '@/lib/access';
+import {
+  LEARNED_KB_NAME,
+  learnedKnowledgeBaseId,
+  linkKnowledgeBaseToAllAgents,
+} from '@/lib/learned-answers';
 
 /** Display name of the system source (never read from storage — worker-compiled). */
 const LEARNED_SOURCE_NAME = 'gelernte-antworten';
-const LEARNED_KB_NAME = 'Gelernte Antworten';
 const LEARNED_KB_DESCRIPTION =
   'Automatisch aus freigegebenen Mitarbeiter-Antworten gelernte Frage-Antwort-Paare.';
 
@@ -205,6 +210,10 @@ async function createLearnedSource(
 ): Promise<{ ok: true; sourceId: string } | { ok: false; error: string }> {
   const kb = await findOrCreateLearnedKb(supabase, org);
   if (!kb) return { ok: false, error: 'Wissensdatenbank konnte nicht angelegt werden.' };
+  // A new learned-answers base works for every agent from the start. Linking
+  // agents is an owner/admin right (RLS): for anybody else this does nothing,
+  // and the page offers the owner "Mit allen Agenten verknüpfen".
+  if (kb.created) await linkKnowledgeBaseToAllAgents(supabase, org, kb.id);
 
   const { data: created, error: createError } = await supabase
     .from('kb_sources')
@@ -274,4 +283,41 @@ async function findOrCreateLearnedKb(
     .single();
   if (error || !created) return null;
   return { id: (created as { id: string }).id, created: true };
+}
+
+/**
+ * "Mit allen Agenten verknüpfen" on the learned-answers page: every agent of
+ * the organization uses the learned answers. Owners and admins (RLS on
+ * agent_knowledge_bases); the page loads anew afterwards (ActionForm).
+ */
+export async function linkLearnedToAllAgents(formData: FormData): Promise<ActionFormResult> {
+  const org = textField(formData.get('org'));
+  if (!z.uuid().safeParse(org).success) return { error: 'Ungültige Anfrage.' };
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: 'Bitte melde dich erneut an.' };
+  const { data: member } = await supabase
+    .from('org_members')
+    .select('role')
+    .eq('org_id', org)
+    .eq('user_id', user.id)
+    .maybeSingle();
+  const role = (member as { role: OrgRole } | null)?.role ?? null;
+  if (!role || !isAdminRole(role)) {
+    return { error: 'Nur Inhaber und Admins können Agenten verknüpfen.' };
+  }
+  const kbId = await learnedKnowledgeBaseId(supabase, org);
+  if (!kbId) return { error: 'Die Wissensdatenbank „Gelernte Antworten“ gibt es noch nicht.' };
+  const linked = await linkKnowledgeBaseToAllAgents(supabase, org, kbId);
+  if (linked === null) return { error: 'Die Verknüpfung ließ sich nicht speichern.' };
+  return {
+    go: learnedUrl(org, {
+      notice:
+        linked === 0
+          ? 'Alle Agenten nutzen die gelernten Antworten bereits.'
+          : `Verknüpft: ${linked === 1 ? 'ein Agent nutzt' : `${linked} Agenten nutzen`} jetzt die gelernten Antworten.`,
+    }),
+  };
 }

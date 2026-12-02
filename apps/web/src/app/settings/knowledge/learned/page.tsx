@@ -8,8 +8,15 @@ import { requireActiveOrg } from '@/lib/org';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { href } from '@/lib/href';
 import DismissibleBanners from '@/components/DismissibleBanners';
-import { approveLearnedAnswer, rejectLearnedAnswer, retryLearnedCandidate } from './actions';
-import { canViewArea } from '@zendori/core';
+import ActionForm from '@/components/ActionForm';
+import { agentsUsingKnowledgeBase, learnedKnowledgeBaseId } from '@/lib/learned-answers';
+import {
+  approveLearnedAnswer,
+  linkLearnedToAllAgents,
+  rejectLearnedAnswer,
+  retryLearnedCandidate,
+} from './actions';
+import { canViewArea, isAdminRole } from '@zendori/core';
 import NoAccessPanel from '@/components/NoAccessPanel';
 import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
@@ -46,7 +53,7 @@ export default async function LearnedAnswersPage({
   searchParams: Promise<{ org?: string; error?: string; notice?: string }>;
 }) {
   const { org, error, notice } = await searchParams;
-  const { orgId, access } = await requireActiveOrg(org);
+  const { orgId, access, role } = await requireActiveOrg(org);
   if (!canViewArea(access, 'knowledge')) return <NoAccessPanel title="Gelernte Antworten" />;
 
   const supabase = await createSupabaseServerClient();
@@ -82,6 +89,12 @@ export default async function LearnedAnswersPage({
     countByStatus('error'),
   ]);
 
+  // which agents use the learned answers (only those that do, learn)
+  const learnedKbId = await learnedKnowledgeBaseId(supabase, orgId);
+  const agents = learnedKbId ? await agentsUsingKnowledgeBase(supabase, orgId, learnedKbId) : [];
+  const unlinked = agents.filter((agent) => !agent.linked);
+  const mayLink = isAdminRole(role);
+
   const proposed = (proposedData ?? []) as LearnedRow[];
   const recent = (recentData ?? []) as LearnedRow[];
   const approvedCount = approvedCountRaw ?? 0;
@@ -108,11 +121,41 @@ export default async function LearnedAnswersPage({
             <Stat label="In Verarbeitung" value={pendingDistill} />
           </Stats>
 
-          <Callout>
-            Damit gelernte Antworten wirken, muss die Wissensdatenbank „Gelernte Antworten“ mit
-            deinen Agenten verknüpft sein.{' '}
-            <Link href={href('/settings/agents', { org: orgId })}>Unter Agenten verknüpfen</Link>
-          </Callout>
+          {!learnedKbId ? (
+            <Callout>
+              Die Wissensdatenbank „Gelernte Antworten“ entsteht mit der ersten Freigabe und wird
+              dann mit allen Agenten verknüpft.
+            </Callout>
+          ) : agents.length === 0 ? null : unlinked.length === 0 ? (
+            <p className="muted small">
+              Alle Agenten nutzen die gelernten Antworten (
+              {agents.map((agent) => agent.name).join(', ')}).
+            </p>
+          ) : (
+            <Callout
+              tone="warn"
+              title={
+                unlinked.length === 1
+                  ? `„${unlinked[0]!.name}“ nutzt die gelernten Antworten noch nicht`
+                  : `${unlinked.length} Agenten nutzen die gelernten Antworten noch nicht`
+              }
+              action={
+                mayLink ? (
+                  <ActionForm action={linkLearnedToAllAgents}>
+                    <input type="hidden" name="org" value={orgId} />
+                    <Button type="submit" size="sm" variant="primary">
+                      Mit allen Agenten verknüpfen
+                    </Button>
+                  </ActionForm>
+                ) : null
+              }
+            >
+              {unlinked.length > 1 ? `${unlinked.map((agent) => agent.name).join(', ')}. ` : ''}
+              Nur verknüpfte Agenten antworten mit dem, was hier freigegeben ist.
+              {/* members without the agents area could not open that page */}
+              {mayLink ? null : ' Ein Inhaber oder Admin kann das ändern.'}
+            </Callout>
+          )}
 
           <div>
             <Section

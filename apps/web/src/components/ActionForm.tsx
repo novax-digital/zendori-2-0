@@ -1,7 +1,8 @@
 'use client';
 
-// A form of the order drawer in Admin → Telefonnummern whose answer must be
-// seen: the order, and recording Twilio's decision about a customer's proof.
+// A form whose answer must be seen, on a page that stays where it is (an open
+// drawer, or the same page with a notice): Admin → Telefonnummern (order,
+// Twilio's decision, retry), Wissen → Gelernte Antworten (link to all agents).
 //
 // A redirect back into the same open drawer does not reliably repaint it in
 // the production build (CLAUDE.md §12 — measured 2026-12-02: the drawer kept
@@ -11,9 +12,9 @@
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Callout from '@/components/ui/Callout';
 
-export type AdminFormResult = { error: string } | { go: string };
+export type ActionFormResult = { error: string } | { go: string };
 
-export default function AdminForm({
+export default function ActionForm({
   id,
   className,
   action,
@@ -21,7 +22,7 @@ export default function AdminForm({
 }: {
   id?: string;
   className?: string;
-  action: (formData: FormData) => Promise<AdminFormResult>;
+  action: (formData: FormData) => Promise<ActionFormResult>;
   children: ReactNode;
 }) {
   const [error, setError] = useState<string | null>(null);

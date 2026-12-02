@@ -13,7 +13,7 @@ import {
 } from '@zendori/core';
 import { requirePlatformAdmin } from '@/lib/admin-auth';
 import { removeBundleDocuments } from '@/lib/number-bundles';
-import type { AdminFormResult } from './AdminForm';
+import type { ActionFormResult } from '@/components/ActionForm';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 
 // Admin → Telefonnummern (0033): platform admins approve a customer's number
@@ -57,11 +57,11 @@ const orderSchema = z.object({
  * "Kostenpflichtig bestellen" — from an open request, or again from a failed
  * attempt that bought nothing yet (then type/area code may be corrected).
  *
- * Answers with data for AdminForm (an error stays in the open drawer, success
+ * Answers with data for ActionForm (an error stays in the open drawer, success
  * loads the list anew): a redirect back into the same drawer does not reliably
  * repaint it in the production build (CLAUDE.md §12).
  */
-export async function orderPhoneNumber(formData: FormData): Promise<AdminFormResult> {
+export async function orderPhoneNumber(formData: FormData): Promise<ActionFormResult> {
   const admin = await requirePlatformAdmin();
   const parsed = orderSchema.safeParse({
     id: formData.get('id'),
@@ -216,7 +216,7 @@ const decisionSchema = z.discriminatedUnion('decision', [
  * the reason and hands in new documents. Either way our copy of the documents
  * is deleted now.
  */
-export async function decideNumberBundle(formData: FormData): Promise<AdminFormResult> {
+export async function decideNumberBundle(formData: FormData): Promise<ActionFormResult> {
   const admin = await requirePlatformAdmin();
   const parsed = decisionSchema.safeParse({
     decision: formData.get('decision'),
@@ -276,7 +276,7 @@ export async function decideNumberBundle(formData: FormData): Promise<AdminFormR
  * bundle (Phase 17b): back to the worker, which continues with what Twilio
  * already has.
  */
-export async function retryNumberBundle(formData: FormData): Promise<AdminFormResult> {
+export async function retryNumberBundle(formData: FormData): Promise<ActionFormResult> {
   await requirePlatformAdmin();
   const bundleId = z.uuid().safeParse(formData.get('bundleId'));
   const phoneNumberId = z.uuid().safeParse(formData.get('phoneNumberId'));

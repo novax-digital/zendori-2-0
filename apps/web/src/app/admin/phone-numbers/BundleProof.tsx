@@ -9,7 +9,7 @@ import Button from '@/components/ui/Button';
 import Callout from '@/components/ui/Callout';
 import { Field } from '@/components/ui/Field';
 import { Property, PropertyList } from '@/components/ui/Layout';
-import AdminForm from './AdminForm';
+import ActionForm from '@/components/ActionForm';
 import { decideNumberBundle, retryNumberBundle } from './actions';
 
 // The customer's proof for a landline number with their own area code, in the
@@ -120,13 +120,13 @@ export default function BundleProof({
     <div className="stack bp-proof">
       {state}
       {bundle.status === 'failed' ? (
-        <AdminForm action={retryNumberBundle}>
+        <ActionForm action={retryNumberBundle}>
           <input type="hidden" name="bundleId" value={bundle.id} />
           <input type="hidden" name="phoneNumberId" value={phoneNumberId} />
           <Button type="submit" size="sm" variant="primary">
             Erneut versuchen
           </Button>
-        </AdminForm>
+        </ActionForm>
       ) : null}
       <PropertyList>
         <Property label="Firma">{bundle.business_name}</Property>
@@ -161,7 +161,7 @@ export default function BundleProof({
       )}
       <details className="bp-manual">
         <summary>Ergebnis von Hand eintragen (z. B. in der Twilio-Konsole entschieden)</summary>
-        <AdminForm action={decideNumberBundle} className="stack bp-decide">
+        <ActionForm action={decideNumberBundle} className="stack bp-decide">
           <input type="hidden" name="decision" value="approve" />
           <input type="hidden" name="bundleId" value={bundle.id} />
           <input type="hidden" name="phoneNumberId" value={phoneNumberId} />
@@ -185,8 +185,8 @@ export default function BundleProof({
               Als freigegeben eintragen
             </Button>
           </div>
-        </AdminForm>
-        <AdminForm action={decideNumberBundle} className="stack bp-decide">
+        </ActionForm>
+        <ActionForm action={decideNumberBundle} className="stack bp-decide">
           <input type="hidden" name="decision" value="reject" />
           <input type="hidden" name="bundleId" value={bundle.id} />
           <input type="hidden" name="phoneNumberId" value={phoneNumberId} />
@@ -202,7 +202,7 @@ export default function BundleProof({
               Als abgelehnt eintragen
             </Button>
           </div>
-        </AdminForm>
+        </ActionForm>
       </details>
     </div>
   );

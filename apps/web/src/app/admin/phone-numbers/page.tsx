@@ -24,7 +24,7 @@ import Menu from '@/components/ui/Menu';
 import PageHeader from '@/components/ui/PageHeader';
 import AdminUnavailable from '../_components/AdminUnavailable';
 import { orderPhoneNumber, rejectPhoneNumberRequest, resumePhoneNumber } from './actions';
-import AdminForm from './AdminForm';
+import ActionForm from '@/components/ActionForm';
 import BundleProof, { type AdminBundle } from './BundleProof';
 
 // Platform-admin view over ALL phone numbers/requests (0016). Fulfilment is
@@ -355,7 +355,7 @@ export default async function AdminPhoneNumbersPage({
             ) : null}
             {ordering.note ? <Property label="Notiz">{ordering.note}</Property> : null}
           </PropertyList>
-          <AdminForm id="order-number" action={orderPhoneNumber} className="stack">
+          <ActionForm id="order-number" action={orderPhoneNumber} className="stack">
             <input type="hidden" name="id" value={ordering.id} />
             <Field
               label="Kanalname"
@@ -392,7 +392,7 @@ export default async function AdminPhoneNumbersPage({
                 defaultValue={orderAreaCode ? `0${orderAreaCode}` : ''}
               />
             </Field>
-          </AdminForm>
+          </ActionForm>
         </Drawer>
       ) : null}
     </div>

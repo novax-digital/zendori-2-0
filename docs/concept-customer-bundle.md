@@ -203,7 +203,7 @@ alter table public.phone_numbers add column bundle_id uuid references public.num
 - Ergebnis eintragen: **„Als freigegeben eintragen“** mit der Bundle-SID (`BU…`) oder **„Als
   abgelehnt eintragen“** mit einem Grund für den Kunden. Beides löscht unsere Kopie der Dokumente.
 - Bestellen und Eintragen zeigen ihre Fehler im Dialog selbst an und laden die Seite nach Erfolg
-  neu (`AdminForm`): Eine Weiterleitung zurück in denselben offenen Dialog zeigte im
+  neu (`ActionForm`): Eine Weiterleitung zurück in denselben offenen Dialog zeigte im
   Produktions-Build oft den alten Stand (CLAUDE.md §12).
 - **„Kostenpflichtig bestellen“** geht für eine fremde Vorwahl erst mit freigegebenem Nachweis
   für genau diese Vorwahl (Aktion und Worker prüfen es). Der Worker kauft dann mit dem Bundle des
