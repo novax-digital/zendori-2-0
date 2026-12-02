@@ -1,6 +1,7 @@
 import 'server-only';
 import { sendEmail } from '@zendori/channels';
-import type { SupabaseClient } from '@zendori/core';
+import type { MemberPermissions, SupabaseClient } from '@zendori/core';
+import { checkRateLimit } from '@/lib/rate-limit';
 import { escapeHtml, renderZendoriEmail } from './mail-templates';
 
 // Team invitation plumbing (0024, App-Control pattern): the account is created
@@ -120,3 +121,93 @@ export async function sendAddedToTeamMail(params: {
     html,
   });
 }
+
+// --- one invitation, start to finish --------------------------------------------------
+
+/** Said wherever the daily cap on invitations is reached. */
+export const INVITE_LIMIT_MESSAGE =
+  'Das waren viele Einladungen in kurzer Zeit. Bitte versuche es morgen wieder.';
+
+/** May this organization send another invitation mail today? (Fails open, like every limiter.) */
+export async function inviteAllowed(orgId: string): Promise<boolean> {
+  return checkRateLimit('team-invite-org', orgId);
+}
+
+/**
+ * `invited`         a new account was created and got the password-setup mail
+ * `added`           an existing account joined the team and was told so
+ * `already_member`  nothing changed
+ * `rate_limited`    the organization sent enough invitations for today
+ * `account_failed`  the account could not be created
+ * `member_failed`   the membership could not be stored (a fresh account is removed again)
+ * `mail_failed`     the membership stands, the mail did not go out ("Einladung
+ *                   erneut senden" retries); `reason` is a config/API message,
+ *                   never mail content
+ */
+export type TeamInviteResult =
+  | { outcome: 'invited' | 'added' | 'already_member' | 'rate_limited' | 'account_failed' | 'member_failed' }
+  | { outcome: 'mail_failed'; created: boolean; reason: string };
+
+export interface TeamInviteInput {
+  orgId: string;
+  orgName: string;
+  /** Lower case, already validated. */
+  email: string;
+  role: 'admin' | 'agent';
+  permissions: MemberPermissions;
+}
+
+/**
+ * Adds one person to a team: account (or the existing one), membership, mail.
+ * The caller has checked that the signed-in member may manage the team; this
+ * runs with the service role. Used by the team settings and the setup wizard.
+ */
+export async function inviteTeamMember(
+  admin: SupabaseClient,
+  input: TeamInviteInput
+): Promise<TeamInviteResult> {
+  if (!(await inviteAllowed(input.orgId))) return { outcome: 'rate_limited' };
+
+  let userId: string;
+  let created: boolean;
+  try {
+    ({ userId, created } = await ensureAuthUser(admin, input.email));
+  } catch {
+    return { outcome: 'account_failed' };
+  }
+
+  // Already a member? (multi-org accounts are fine, duplicates are not)
+  const { data: existing } = await admin
+    .from('org_members')
+    .select('user_id')
+    .eq('org_id', input.orgId)
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (existing) return { outcome: 'already_member' };
+
+  const { error: memberError } = await admin.from('org_members').insert({
+    org_id: input.orgId,
+    user_id: userId,
+    role: input.role,
+    permissions: input.permissions,
+  });
+  if (memberError) {
+    if (created) await admin.auth.admin.deleteUser(userId); // roll back the fresh account
+    return { outcome: 'member_failed' };
+  }
+
+  // Mail is best-effort: the membership stands, "Einladung erneut senden" retries.
+  try {
+    if (created) {
+      const link = await buildPasswordSetupLink(admin, input.email);
+      await sendInviteMail({ to: input.email, orgName: input.orgName, link });
+    } else {
+      await sendAddedToTeamMail({ to: input.email, orgName: input.orgName });
+    }
+  } catch (err) {
+    const reason = (err instanceof Error ? err.message : 'Unbekannter Fehler').slice(0, 140);
+    return { outcome: 'mail_failed', created, reason };
+  }
+  return { outcome: created ? 'invited' : 'added' };
+}
+

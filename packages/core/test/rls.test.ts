@@ -3461,3 +3461,210 @@ describe.skipIf(!enabled)('Self sign-up (0051): record, test phase, payment gate
     expect(asOwner ?? []).toHaveLength(0);
   });
 });
+
+describe.skipIf(!enabled)('Setup wizard (0052): onboarding state, identity from a website', () => {
+  let admin: SupabaseClient;
+  let owner: SupabaseClient;
+  let colleague: SupabaseClient;
+  let stranger: SupabaseClient;
+  let anon: SupabaseClient;
+  let ownerId: string;
+  let colleagueId: string;
+  let strangerId: string;
+  let orgId: string;
+  let otherOrgId: string;
+  let agentId: string;
+  let foreignAgentId: string;
+  const emails = ['owner', 'colleague', 'stranger'].map(
+    (who) => `wizard-${who}-${randomUUID()}@test.zendori.dev`
+  );
+  const password = `pw-${randomUUID()}`;
+  const STARTER = 'Du bist der KI-Assistent von Wizard Org.';
+  const WEBSITE = 'https://www.wizard-org.example/';
+
+  beforeAll(async () => {
+    admin = createClient(url!, serviceKey!, { auth: { persistSession: false } });
+    const created = await Promise.all(
+      emails.map((email) => admin.auth.admin.createUser({ email, password, email_confirm: true }))
+    );
+    [ownerId, colleagueId, strangerId] = created.map((c) => c.data.user!.id) as [string, string, string];
+
+    const slug = (): string => `wizard-org-${randomUUID().slice(0, 8)}`;
+    const { data: org } = await admin
+      .from('organizations')
+      .insert({ name: 'Wizard Org', slug: slug() })
+      .select('id')
+      .single();
+    orgId = org!.id as string;
+    const { data: other } = await admin
+      .from('organizations')
+      .insert({ name: 'Other Org', slug: slug() })
+      .select('id')
+      .single();
+    otherOrgId = other!.id as string;
+    await admin.from('org_members').insert([
+      { org_id: orgId, user_id: ownerId, role: 'owner' },
+      { org_id: orgId, user_id: colleagueId, role: 'agent' },
+      { org_id: otherOrgId, user_id: strangerId, role: 'owner' },
+    ]);
+    // as apps/web/src/lib/signup.ts leaves it
+    const { error: onboardingError } = await admin
+      .from('org_onboarding')
+      .insert({ org_id: orgId, user_id: ownerId });
+    expect(onboardingError).toBeNull();
+    const { data: agent } = await admin
+      .from('agents')
+      .insert({ org_id: orgId, name: 'Support-Assistent', identity: STARTER, kind: 'text', mode: 'draft_only' })
+      .select('id')
+      .single();
+    agentId = agent!.id as string;
+    const { data: foreign } = await admin
+      .from('agents')
+      .insert({ org_id: otherOrgId, name: 'Fremd', identity: 'Fremder Text.', kind: 'text', mode: 'draft_only' })
+      .select('id')
+      .single();
+    foreignAgentId = foreign!.id as string;
+
+    [owner, colleague, stranger, anon] = [0, 1, 2, 3].map(() =>
+      createClient(url!, anonKey!, { auth: { persistSession: false } })
+    ) as [SupabaseClient, SupabaseClient, SupabaseClient, SupabaseClient];
+    for (const [client, email] of [
+      [owner, emails[0]],
+      [colleague, emails[1]],
+      [stranger, emails[2]],
+    ] as const) {
+      expect((await client.auth.signInWithPassword({ email: email!, password })).error).toBeNull();
+    }
+  });
+
+  afterAll(async () => {
+    for (const id of [orgId, otherOrgId]) {
+      if (id) await admin.from('organizations').delete().eq('id', id);
+    }
+    for (const id of [ownerId, colleagueId, strangerId]) {
+      if (id) await admin.auth.admin.deleteUser(id);
+    }
+  });
+
+  it('only the person who signed up reads the wizard state', async () => {
+    const mine = await owner.from('org_onboarding').select('org_id, wizard, wizard_done_at');
+    expect(mine.error).toBeNull();
+    expect(mine.data).toEqual([{ org_id: orgId, wizard: {}, wizard_done_at: null }]);
+    for (const client of [colleague, stranger, anon]) {
+      const { data } = await client.from('org_onboarding').select('org_id');
+      expect(data ?? []).toHaveLength(0);
+    }
+  });
+
+  it('no client writes the wizard state — not even the person it belongs to', async () => {
+    for (const client of [owner, colleague, stranger, anon]) {
+      const updated = await client
+        .from('org_onboarding')
+        .update({ wizard_done_at: new Date().toISOString() })
+        .eq('org_id', orgId)
+        .select('org_id');
+      expect(updated.data ?? []).toHaveLength(0);
+      const removed = await client.from('org_onboarding').delete().eq('org_id', orgId).select('org_id');
+      expect(removed.data ?? []).toHaveLength(0);
+      const inserted = await client
+        .from('org_onboarding')
+        .insert({ org_id: otherOrgId, user_id: strangerId });
+      expect(inserted.error).not.toBeNull();
+    }
+    const { data } = await admin.from('org_onboarding').select('wizard_done_at').eq('org_id', orgId);
+    expect(data).toEqual([{ wizard_done_at: null }]);
+  });
+
+  it('an owner asks for an identity from the website; nobody else can', async () => {
+    const asked = await owner.rpc('request_agent_prompt_from_website', {
+      p_org_id: orgId,
+      p_agent_id: agentId,
+      p_website: WEBSITE,
+    });
+    expect(asked.error).toBeNull();
+    const requestId = asked.data as string;
+    const read = await owner
+      .from('agent_prompt_requests')
+      .select('state, notes, website_url, apply_agent_id, applied_at, current_identity')
+      .eq('id', requestId)
+      .single();
+    expect(read.data).toEqual({
+      state: 'queued',
+      notes: `Website: ${WEBSITE}`,
+      website_url: WEBSITE,
+      apply_agent_id: agentId,
+      applied_at: null,
+      current_identity: STARTER,
+    });
+
+    const args = { p_org_id: orgId, p_agent_id: agentId, p_website: WEBSITE };
+    for (const client of [colleague, stranger]) {
+      const { error } = await client.rpc('request_agent_prompt_from_website', args);
+      expect(error?.message).toContain('not allowed');
+    }
+    expect((await anon.rpc('request_agent_prompt_from_website', args)).error).not.toBeNull();
+    // a colleague does not read the owner's request either
+    const peek = await colleague.from('agent_prompt_requests').select('id').eq('id', requestId);
+    expect(peek.data ?? []).toHaveLength(0);
+  });
+
+  it('refuses an address that is not a web address and an agent of another organization', async () => {
+    for (const website of ['ftp://wizard-org.example/', 'wizard-org.example', 'https://a b.example/', '']) {
+      const { error } = await owner.rpc('request_agent_prompt_from_website', {
+        p_org_id: orgId,
+        p_agent_id: agentId,
+        p_website: website,
+      });
+      expect(error?.message).toContain('invalid website');
+    }
+    const foreign = await owner.rpc('request_agent_prompt_from_website', {
+      p_org_id: orgId,
+      p_agent_id: foreignAgentId,
+      p_website: WEBSITE,
+    });
+    expect(foreign.error?.message).toContain('unknown agent');
+  });
+
+  it('only the worker writes an identity into an agent — and only one nobody edited', async () => {
+    const asked = await owner.rpc('request_agent_prompt_from_website', {
+      p_org_id: orgId,
+      p_agent_id: agentId,
+      p_website: WEBSITE,
+    });
+    const requestId = asked.data as string;
+    const apply = (client: SupabaseClient, identity: string) =>
+      client.rpc('apply_agent_prompt', { p_request_id: requestId, p_identity: identity });
+
+    for (const client of [owner, colleague, stranger, anon]) {
+      expect((await apply(client, 'Von einem Client.')).error).not.toBeNull();
+    }
+    // not while the request is only queued
+    expect((await apply(admin, 'Zu früh.')).data).toBe(false);
+    await admin.from('agent_prompt_requests').update({ state: 'running' }).eq('id', requestId);
+    expect((await apply(admin, 'Du bist der Assistent von Wizard Org und duzt.')).data).toBe(true);
+    const agent = await admin.from('agents').select('identity').eq('id', agentId).single();
+    expect(agent.data?.identity).toBe('Du bist der Assistent von Wizard Org und duzt.');
+    // once per request
+    expect((await apply(admin, 'Noch einmal.')).data).toBe(false);
+
+    // the owner edits the agent while a second request is running: their text stays
+    const second = await owner.rpc('request_agent_prompt_from_website', {
+      p_org_id: orgId,
+      p_agent_id: agentId,
+      p_website: WEBSITE,
+    });
+    await owner.from('agents').update({ identity: 'Eigener Text.' }).eq('id', agentId);
+    await admin.from('agent_prompt_requests').update({ state: 'running' }).eq('id', second.data as string);
+    const kept = await admin.rpc('apply_agent_prompt', {
+      p_request_id: second.data as string,
+      p_identity: 'Text aus der Website.',
+    });
+    expect(kept.data).toBe(false);
+    const after = await admin.from('agents').select('identity').eq('id', agentId).single();
+    expect(after.data?.identity).toBe('Eigener Text.');
+    // the other organization's agent was never touched
+    const foreign = await admin.from('agents').select('identity').eq('id', foreignAgentId).single();
+    expect(foreign.data?.identity).toBe('Fremder Text.');
+  });
+});
+

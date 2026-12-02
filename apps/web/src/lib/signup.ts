@@ -38,8 +38,9 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 //   loadSignup       what the link on the confirmation page is good for.
 //   completeSignup   the link was used and a password chosen: account,
 //                    organization, owner, Stripe billing (so that payment
-//                    details are due before a channel goes live) and — if one
-//                    is marked — the package of new sign-ups.
+//                    details are due before a channel goes live), the setup
+//                    wizard (Phase 16c) and — if one is marked — the package of
+//                    new sign-ups.
 //
 // Nothing exists before the click on the link: an unconfirmed address never
 // gets an account. Everything here runs with the service role; the caller is a
@@ -342,6 +343,7 @@ export async function completeSignup(
   if (markError || !marked || marked.length === 0) return undo('record', markError?.code);
 
   // 6) Conveniences — the account stands without them.
+  await startOnboarding(admin, orgId, userId).catch(() => undefined);
   await prefillBillingAccount(admin, orgId, row).catch(() => undefined);
   await assignSignupPackage(admin, orgId).catch((err: unknown) => {
     log.error(
@@ -352,6 +354,20 @@ export async function completeSignup(
 
   log.info({ orgId }, 'sign-up completed');
   return { ok: true, email: row.email, orgId };
+}
+
+/**
+ * The setup wizard is waiting for the person who signed up (Phase 16c,
+ * migration 0052). Before the migration the table is missing: no wizard, the
+ * new customer lands in the inbox as before.
+ */
+async function startOnboarding(admin: SupabaseClient, orgId: string, userId: string): Promise<void> {
+  const { error } = await admin
+    .from('org_onboarding')
+    .upsert({ org_id: orgId, user_id: userId }, { onConflict: 'org_id', ignoreDuplicates: true });
+  if (error && !isMissingRelationError(error)) {
+    log.error({ orgId, code: error.code }, 'setup wizard could not be started');
+  }
 }
 
 /** What is known from the form goes into the billing details, so it is not typed twice. */

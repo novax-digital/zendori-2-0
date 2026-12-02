@@ -13,8 +13,11 @@ import { isRawDraftEnvelope, recoverDraftEnvelope } from '@zendori/core';
 import { AI_MODELS } from './index.js';
 import { anthropicCost, type TokenUsage } from './cost.js';
 import {
+  WEBSITE_IDENTITY_UNUSABLE,
+  buildAgentIdentityFromWebsitePrompt,
   buildAgentIdentityPrompt,
   buildAgentIdentityUserMessage,
+  buildAgentIdentityWebsiteMessage,
   buildClassifyPrompt,
   buildCompanyProfilePrompt,
   buildCompanyProfileUserMessage,
@@ -611,6 +614,27 @@ export interface AgentIdentityInput {
   notes: string;
   /** The identity as it stands, when it is to be reworked. */
   currentIdentity?: string | null;
+  /**
+   * Setup wizard (0052): write the identity from the company's home page
+   * instead of from notes. `notes` and `currentIdentity` are then not used.
+   */
+  website?: { url: string; title?: string | null; text: string } | null;
+}
+
+/** Input cap for a home page: its useful text fits easily; bounds cost on huge pages. */
+const AGENT_IDENTITY_WEBSITE_CHARS = 12_000;
+
+/** The page said nothing about the company — there is no identity to write from it. */
+export class WebsiteUnusableError extends Error {
+  constructor() {
+    super('Die Website enthielt nichts Verwertbares.');
+    this.name = 'WebsiteUnusableError';
+  }
+}
+
+/** The model's one-word answer for a page that says nothing (see the prompt). */
+export function isUnusableWebsiteAnswer(text: string): boolean {
+  return new RegExp(`^${WEBSITE_IDENTITY_UNUSABLE}[.!]?$`, 'i').test(text.trim());
 }
 
 /** The editor gives up after a good minute; a call running longer helps nobody. */
@@ -632,28 +656,38 @@ export function cleanAgentIdentity(text: string): string {
 /**
  * Agent editor (Sonnet — the text steers every answer of the agent afterwards,
  * and it is written once, off the latency-critical path): a suggested identity
- * from a member's notes. Throws when the model returns no text.
+ * from a member's notes — or, for the setup wizard, from the company's home
+ * page (`website`). Throws when the model returns no text, and a
+ * WebsiteUnusableError when the page gave it nothing to write from.
  */
 export async function suggestAgentIdentity(
   input: AgentIdentityInput
 ): Promise<AiCallResult<string>> {
   const client = getClient();
+  const website = input.website ?? null;
   const message = await client.messages.create(
     {
       model: AI_MODELS.draft,
       max_tokens: 1500,
-      system: buildAgentIdentityPrompt({
+      system: (website ? buildAgentIdentityFromWebsitePrompt : buildAgentIdentityPrompt)({
         companyName: input.companyName,
         agentKind: input.agentKind,
       }),
       messages: [
         {
           role: 'user',
-          content: buildAgentIdentityUserMessage({
-            agentName: input.agentName,
-            notes: input.notes,
-            currentIdentity: input.currentIdentity,
-          }),
+          content: website
+            ? buildAgentIdentityWebsiteMessage({
+                agentName: input.agentName,
+                url: website.url,
+                pageTitle: website.title,
+                pageText: website.text.slice(0, AGENT_IDENTITY_WEBSITE_CHARS),
+              })
+            : buildAgentIdentityUserMessage({
+                agentName: input.agentName,
+                notes: input.notes,
+                currentIdentity: input.currentIdentity,
+              }),
         },
       ],
     },
@@ -662,6 +696,7 @@ export async function suggestAgentIdentity(
   );
   const result = cleanAgentIdentity(extractText(message));
   if (result.length === 0) throw new Error('Der Vorschlag für die Identität war leer.');
+  if (website && isUnusableWebsiteAnswer(result)) throw new WebsiteUnusableError();
   const usage = toUsage(message.usage);
   return { result, usage, costUsd: anthropicCost(AI_MODELS.draft, usage) };
 }

@@ -21,6 +21,10 @@
     "./billing": {
       "types": "./src/billing.ts",
       "default": "./src/billing.ts"
+    },
+    "./onboarding": {
+      "types": "./src/onboarding.ts",
+      "default": "./src/onboarding.ts"
     }
   },
   "scripts": {

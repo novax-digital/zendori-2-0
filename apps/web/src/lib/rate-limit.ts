@@ -36,7 +36,8 @@ export type RateLimitName =
   | 'billing-setup-user'
   | 'signup-ip'
   | 'signup-email'
-  | 'signup-complete-ip';
+  | 'signup-complete-ip'
+  | 'team-invite-org';
 
 let limiters: Record<RateLimitName, Ratelimit> | null | undefined;
 let warnedMissingEnv = false;
@@ -213,6 +214,14 @@ function getLimiters(): Record<RateLimitName, Ratelimit> | null {
       redis,
       limiter: Ratelimit.slidingWindow(30, '1 h'),
       prefix: 'zendori:rl:signup-complete-ip',
+    }),
+    // Team invitations (team settings and the setup wizard): every one sends a
+    // mail to an address the member chose, in the name of an organization that —
+    // since the self sign-up — anybody can create. Per organization and day.
+    'team-invite-org': new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(30, '24 h'),
+      prefix: 'zendori:rl:team-invite-org',
     }),
   };
   return limiters;

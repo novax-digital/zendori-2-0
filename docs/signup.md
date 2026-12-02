@@ -18,7 +18,9 @@ bis `LEGAL_DPA_URL` gesetzt ist; offen ist außerdem der Worker-Deploy (siehe �
    48 Stunden gilt. Die Seite sagt nur „Schau in dein Postfach“.
 3. **`/register/bestaetigen`** — Passwort wählen (mindestens 8 Zeichen, zweimal). Erst das
    Absenden legt etwas an; das bloße Öffnen des Links nicht (Mail-Scanner öffnen Links).
-4. Danach ist der Kunde **angemeldet und in der Inbox**. Der Betreiber muss nichts tun.
+4. Danach ist der Kunde **angemeldet**. Der Betreiber muss nichts tun. Seit Phase 16c (Migration
+   0052) landet er zuerst im **Einrichtungs-Assistenten** (`/willkommen`,
+   docs/onboarding-wizard.md) und von dort in der Inbox; ohne die Migration direkt in der Inbox.
 
 Was beim Absenden des Passworts entsteht, in dieser Reihenfolge:
 
@@ -202,7 +204,9 @@ Zendori-Konto hat.
    Adresse.
 7. Zwei verschiedene Passwörter eingeben. **Erwartet:** „Die Passwörter stimmen nicht überein.“
 8. Ein Passwort (mindestens 8 Zeichen) zweimal eingeben, absenden. **Erwartet:** Du bist
-   angemeldet und stehst in der leeren Inbox deiner neuen Organisation (Name = Unternehmen).
+   angemeldet und stehst im Einrichtungs-Assistenten („Willkommen, ‹Vorname›!“; seit Phase 16c,
+   docs/onboarding-wizard.md). Mit „Einrichtung überspringen“ oben rechts kommst du in die leere
+   Inbox deiner neuen Organisation (Name = Unternehmen).
 9. Den Link aus der Mail noch einmal öffnen. **Erwartet:** „Du bist schon dabei.“
 10. Abmelden, dich mit **derselben** Adresse noch einmal registrieren. **Erwartet:** wieder „Schau
     in dein Postfach“, im Postfach aber die Mail „Du hast schon ein Zendori-Konto“.

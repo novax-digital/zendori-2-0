@@ -1,13 +1,15 @@
-import { describe, expect, it, vi } from 'vitest';
-import { createLogger } from '@zendori/core';
-import type { suggestAgentIdentity } from '@zendori/ai';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createLogger, type SupabaseClient } from '@zendori/core';
+import { WebsiteUnusableError, type suggestAgentIdentity } from '@zendori/ai';
 import {
   AGENT_PROMPT_KEEP_MS,
   AGENT_PROMPT_MAX_AGE_MS,
   AGENT_PROMPT_STALE_MS,
+  WebsiteReadError,
   failStaleAgentPrompts,
   processAgentPrompt,
   pruneAgentPrompts,
+  readWebsitePage,
 } from '../src/pipeline/agent-prompt.js';
 import { createMemoryDb, type MemoryDb } from './memory-supabase.js';
 
@@ -206,3 +208,301 @@ describe('housekeeping of identity requests', () => {
     expect(db.rows('agent_prompt_requests').map((row) => row.id)).toEqual(['recent']);
   });
 });
+
+// Migration 0052: the setup wizard asks for an identity written from the
+// company's home page, and for it to be written into the agent it just created.
+describe('identity from a website (setup wizard)', () => {
+  const AGENT = '33333333-3333-4333-8333-333333333333';
+  const STARTER = 'Du bist der KI-Assistent von Strong Energy GmbH.';
+  const PAGE = { title: 'Strong Energy – Solaranlagen', text: 'Wir planen und bauen Solaranlagen.' };
+
+  const websiteRequest = (overrides: Record<string, unknown> = {}) =>
+    request({
+      agent_name: 'Support-Assistent',
+      notes: 'Website: https://www.strong-energy.example/',
+      current_identity: STARTER,
+      website_url: 'https://www.strong-energy.example/',
+      apply_agent_id: AGENT,
+      applied_at: null,
+      ...overrides,
+    });
+
+  /** What apply_agent_prompt does in the database, on the rows of the test. */
+  function applyLike(db: MemoryDb) {
+    return vi.fn(async (requestId: string, identity: string): Promise<boolean> => {
+      const row = db.rows('agent_prompt_requests').find((r) => r.id === requestId);
+      if (!row || row.state !== 'running' || !row.apply_agent_id) return false;
+      const agent = db.rows('agents').find((a) => a.id === row.apply_agent_id);
+      if (!agent || agent.identity !== row.current_identity) return false;
+      agent.identity = identity;
+      row.applied_at = new Date(NOW).toISOString();
+      return true;
+    });
+  }
+
+  function setupWebsite(row = websiteRequest(), identity: string | null = STARTER): MemoryDb {
+    return createMemoryDb({
+      agent_prompt_requests: [row],
+      organizations: [{ id: ORG, name: 'Strong Energy GmbH' }],
+      agents: [{ id: AGENT, org_id: ORG, name: 'Support-Assistent', identity }],
+    });
+  }
+
+  it('reads the home page, writes from it and puts the text into the agent', async () => {
+    const db = setupWebsite();
+    const suggest = answer('Du bist der Assistent von Strong Energy und duzt.');
+    const readWebsite = vi.fn(async () => PAGE);
+    const apply = applyLike(db);
+    await processAgentPrompt(
+      { supabase: db.client, logger, suggest, readWebsite, apply, now: () => NOW },
+      REQUEST
+    );
+
+    expect(readWebsite).toHaveBeenCalledWith('https://www.strong-energy.example/');
+    expect(suggest).toHaveBeenCalledWith({
+      companyName: 'Strong Energy GmbH',
+      agentKind: 'text',
+      agentName: 'Support-Assistent',
+      notes: 'Website: https://www.strong-energy.example/',
+      // the starter identity is not something to rework — it is only compared
+      currentIdentity: null,
+      website: { url: 'https://www.strong-energy.example/', ...PAGE },
+    });
+    expect(apply).toHaveBeenCalledWith(REQUEST, 'Du bist der Assistent von Strong Energy und duzt.');
+    expect(db.rows('agents')[0]!.identity).toBe('Du bist der Assistent von Strong Energy und duzt.');
+    const row = db.rows('agent_prompt_requests')[0]!;
+    expect(row.state).toBe('succeeded');
+    expect(row.result).toBe('Du bist der Assistent von Strong Energy und duzt.');
+    expect(row.applied_at).toBe(new Date(NOW).toISOString());
+  });
+
+  it('writes into the agent before it closes the request', async () => {
+    const db = setupWebsite();
+    const seen: unknown[] = [];
+    const apply = vi.fn(async () => {
+      seen.push(db.rows('agent_prompt_requests')[0]!.state);
+      return true;
+    });
+    await processAgentPrompt(
+      { supabase: db.client, logger, suggest: answer('neu'), readWebsite: async () => PAGE, apply, now: () => NOW },
+      REQUEST
+    );
+    // whoever reads "succeeded" also reads whether the agent has the text
+    expect(seen).toEqual(['running']);
+    expect(db.rows('agent_prompt_requests')[0]!.state).toBe('succeeded');
+  });
+
+  it('keeps an identity the owner edited in the meantime; the suggestion stays readable', async () => {
+    const db = setupWebsite(websiteRequest(), 'Eigener Text der Inhaberin.');
+    const apply = applyLike(db);
+    await processAgentPrompt(
+      { supabase: db.client, logger, suggest: answer('Text aus der Website.'), readWebsite: async () => PAGE, apply, now: () => NOW },
+      REQUEST
+    );
+    expect(db.rows('agents')[0]!.identity).toBe('Eigener Text der Inhaberin.');
+    const row = db.rows('agent_prompt_requests')[0]!;
+    expect(row.state).toBe('succeeded');
+    expect(row.result).toBe('Text aus der Website.');
+    expect(row.applied_at).toBeNull();
+  });
+
+  it('a write that fails loses nothing: the request still succeeds with its text', async () => {
+    const db = setupWebsite();
+    const apply = vi.fn(async () => {
+      throw new Error('connection reset');
+    });
+    await processAgentPrompt(
+      { supabase: db.client, logger, suggest: answer('Text aus der Website.'), readWebsite: async () => PAGE, apply, now: () => NOW },
+      REQUEST
+    );
+    const row = db.rows('agent_prompt_requests')[0]!;
+    expect(row.state).toBe('succeeded');
+    expect(row.result).toBe('Text aus der Website.');
+    expect(db.rows('agents')[0]!.identity).toBe(STARTER);
+  });
+
+  it('a website that does not answer costs no call and ends the request', async () => {
+    for (const code of ['website_unreachable', 'website_empty'] as const) {
+      const db = setupWebsite();
+      const suggest = answer('nie');
+      const apply = applyLike(db);
+      const readWebsite = vi.fn(async () => {
+        throw new WebsiteReadError(code);
+      });
+      await processAgentPrompt(
+        { supabase: db.client, logger, suggest, readWebsite, apply, now: () => NOW },
+        REQUEST
+      );
+      expect(suggest).not.toHaveBeenCalled();
+      expect(apply).not.toHaveBeenCalled();
+      const row = db.rows('agent_prompt_requests')[0]!;
+      expect(row.state).toBe('failed');
+      expect(row.error_code).toBe(code);
+      expect(db.rows('agents')[0]!.identity).toBe(STARTER);
+    }
+  });
+
+  it('a page the model cannot write from is "empty", and the agent keeps its text', async () => {
+    const db = setupWebsite();
+    const apply = applyLike(db);
+    const suggest = vi.fn<Suggest>(async () => {
+      throw new WebsiteUnusableError();
+    });
+    await processAgentPrompt(
+      { supabase: db.client, logger, suggest, readWebsite: async () => PAGE, apply, now: () => NOW },
+      REQUEST
+    );
+    expect(apply).not.toHaveBeenCalled();
+    const row = db.rows('agent_prompt_requests')[0]!;
+    expect(row.state).toBe('failed');
+    expect(row.error_code).toBe('website_empty');
+    expect(db.rows('agents')[0]!.identity).toBe(STARTER);
+  });
+
+  it('a website request without an agent to write into is only a suggestion', async () => {
+    const db = setupWebsite(websiteRequest({ apply_agent_id: null }));
+    const apply = applyLike(db);
+    await processAgentPrompt(
+      { supabase: db.client, logger, suggest: answer('Text.'), readWebsite: async () => PAGE, apply, now: () => NOW },
+      REQUEST
+    );
+    expect(apply).not.toHaveBeenCalled();
+    expect(db.rows('agent_prompt_requests')[0]!.state).toBe('succeeded');
+    expect(db.rows('agents')[0]!.identity).toBe(STARTER);
+  });
+
+  it('a request of the editor never reads a website and never writes into an agent', async () => {
+    const db = setup();
+    const readWebsite = vi.fn(async () => PAGE);
+    const apply = vi.fn(async () => true);
+    const suggest = answer('Du bist Lisa.');
+    await processAgentPrompt(
+      { supabase: db.client, logger, suggest, readWebsite, apply, now: () => NOW },
+      REQUEST
+    );
+    expect(readWebsite).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
+    expect(suggest.mock.calls[0]![0]).not.toHaveProperty('website');
+  });
+
+  it('works on a database without the columns of 0052 (worker ahead of the migration)', async () => {
+    const db = setup();
+    const asked: string[] = [];
+    // a statement that names an unknown column fails as a whole and changes nothing
+    const client = {
+      from(table: string) {
+        const real = db.client.from(table) as unknown as {
+          update(payload: unknown): Record<string, (...args: unknown[]) => unknown>;
+        };
+        return new Proxy(real, {
+          get(target, key) {
+            if (key !== 'update' || table !== 'agent_prompt_requests') {
+              return (target as Record<string | symbol, unknown>)[key];
+            }
+            return (payload: unknown) => {
+              const filters: [string, unknown][] = [];
+              const run = () => {
+                let query = target.update(payload);
+                for (const [column, value] of filters) {
+                  query = query.eq!(column, value) as typeof query;
+                }
+                return query;
+              };
+              const chain = {
+                eq(column: string, value: unknown) {
+                  filters.push([column, value]);
+                  return chain;
+                },
+                select(columns: string) {
+                  asked.push(columns);
+                  if (columns.includes('website_url')) {
+                    return Promise.resolve({ data: null, error: { code: '42703' } });
+                  }
+                  return run().select!(columns);
+                },
+                // an update that returns nothing (closing the request)
+                then(onfulfilled: (value: unknown) => unknown, onrejected?: (reason: unknown) => unknown) {
+                  return (run() as unknown as PromiseLike<unknown>).then(onfulfilled, onrejected);
+                },
+              };
+              return chain;
+            };
+          },
+        });
+      },
+    } as unknown as SupabaseClient;
+
+    const suggest = answer('Du bist Lisa.');
+    await processAgentPrompt({ supabase: client, logger, suggest, now: () => NOW }, REQUEST);
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).not.toContain('website_url');
+    expect(suggest).toHaveBeenCalledTimes(1);
+    expect(db.rows('agent_prompt_requests')[0]!.state).toBe('succeeded');
+  });
+});
+
+describe('readWebsitePage', () => {
+  // an address literal needs no name lookup; the request itself is stubbed
+  const URL_OK = 'http://93.184.216.34/';
+  const html = (body: string, title = 'Strong Energy – Solaranlagen') =>
+    `<html><head><title>${title}</title></head><body><main>${body}</main></body></html>`;
+  const LONG = 'Wir planen und bauen Solaranlagen für Eigenheime und Betriebe. '.repeat(6);
+  const respond = (body: string, init: ResponseInit = {}) =>
+    vi.fn(async () =>
+      new Response(body, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, ...init })
+    );
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('returns the title and the text of the page', async () => {
+    vi.stubGlobal('fetch', respond(html(`<h1>Solaranlagen</h1><p>${LONG}</p>`)));
+    const page = await readWebsitePage(URL_OK);
+    expect(page.title).toBe('Strong Energy – Solaranlagen');
+    expect(page.text).toContain('Wir planen und bauen Solaranlagen');
+    expect(page.text).not.toContain('<');
+  });
+
+  it('a page that does not answer properly is unreachable', async () => {
+    vi.stubGlobal('fetch', respond('Not Found', { status: 404 }));
+    await expect(readWebsitePage(URL_OK)).rejects.toMatchObject({ code: 'website_unreachable' });
+
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new TypeError('fetch failed');
+    }));
+    await expect(readWebsitePage(URL_OK)).rejects.toMatchObject({ code: 'website_unreachable' });
+  });
+
+  it('what is not a page with text is empty', async () => {
+    vi.stubGlobal('fetch', respond('%PDF-1.7', { headers: { 'content-type': 'application/pdf' } }));
+    await expect(readWebsitePage(URL_OK)).rejects.toMatchObject({ code: 'website_empty' });
+
+    vi.stubGlobal('fetch', respond(html('<p>Bitte Cookies akzeptieren.</p>')));
+    await expect(readWebsitePage(URL_OK)).rejects.toMatchObject({ code: 'website_empty' });
+  });
+
+  it('never asks a private address — not directly and not through a redirect', async () => {
+    const fetchMock = respond(html(`<p>${LONG}</p>`));
+    vi.stubGlobal('fetch', fetchMock);
+    for (const target of ['http://127.0.0.1/', 'http://10.0.0.5/', 'http://169.254.169.254/latest/meta-data']) {
+      await expect(readWebsitePage(target)).rejects.toMatchObject({ code: 'website_unreachable' });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const redirecting = vi.fn(async () =>
+      new Response(null, { status: 302, headers: { location: 'http://192.168.0.1/admin' } })
+    );
+    vi.stubGlobal('fetch', redirecting);
+    await expect(readWebsitePage(URL_OK)).rejects.toMatchObject({ code: 'website_unreachable' });
+    expect(redirecting).toHaveBeenCalledTimes(1);
+  });
+
+  it('the error carries a fixed word, never the page', async () => {
+    vi.stubGlobal('fetch', respond(html('<p>geheim</p>')));
+    const error = await readWebsitePage(URL_OK).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(WebsiteReadError);
+    expect(String((error as Error).message)).toBe('website_empty');
+  });
+});
+

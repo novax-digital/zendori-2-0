@@ -22,6 +22,12 @@ dem Feld „Identität (System-Prompt)“ steht **„Mit KI erstellen“**.
    schließt. Nach dem Übernehmen gibt es **„Rückgängig“** (der vorherige Text kommt zurück).
 5. Gültig wird der Text erst mit **„Speichern“** des Agenten. Vorher ändert sich am Agenten nichts.
 
+**Zweiter Weg seit Migration 0052 (Einrichtungs-Assistent, docs/onboarding-wizard.md):** Statt aus
+Stichpunkten kann der Worker die Identität aus der Startseite der Kunden-Website schreiben und sie
+direkt in den Agenten eintragen — nur für den Assistenten nach der Selbst-Anmeldung, nur auf
+Verlangen des Inhabers und nur, solange niemand die Identität inzwischen bearbeitet hat. Der Knopf
+„Mit KI erstellen“ im Editor bleibt, wie er ist.
+
 Sehen und benutzen können das Inhaber und Admins — dieselben, die Agenten bearbeiten dürfen.
 
 ## Regeln

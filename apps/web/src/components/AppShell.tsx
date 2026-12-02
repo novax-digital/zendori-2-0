@@ -29,6 +29,8 @@ const BARE_PREFIXES = [
   '/passwort-vergessen',
   '/passwort-neu',
   '/register',
+  // setup wizard after the self sign-up (Phase 16c)
+  '/willkommen',
   '/onboarding',
   '/invite',
   '/widget-demo',

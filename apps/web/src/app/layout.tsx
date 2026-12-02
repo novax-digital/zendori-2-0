@@ -11,6 +11,7 @@ import './styles/settings.css';
 import './styles/admin.css';
 import './styles/inbox.css';
 import './styles/auth.css';
+import './styles/onboarding.css';
 import { inter } from '@/lib/fonts';
 import AppShell from '@/components/AppShell';
 import SubmitFeedback from '@/components/SubmitFeedback';

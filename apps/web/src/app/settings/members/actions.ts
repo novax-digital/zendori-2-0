@@ -16,9 +16,10 @@ import { requireActiveOrg } from '@/lib/org';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import {
+  INVITE_LIMIT_MESSAGE,
   buildPasswordSetupLink,
-  ensureAuthUser,
-  sendAddedToTeamMail,
+  inviteAllowed,
+  inviteTeamMember,
   sendInviteMail,
 } from '@/lib/team/invite';
 
@@ -124,57 +125,38 @@ export async function inviteMember(formData: FormData): Promise<void> {
     .maybeSingle();
   const orgName = (orgRow as { name?: string } | null)?.name ?? 'Zendori';
 
-  let userId: string;
-  let created: boolean;
-  try {
-    ({ userId, created } = await ensureAuthUser(admin, email));
-  } catch {
+  // account, membership and mail: lib/team/invite.ts (shared with the setup wizard)
+  const result = await inviteTeamMember(admin, {
+    orgId,
+    orgName,
+    email,
+    role: parsed.role,
+    permissions: parsed.permissions,
+  });
+  if (result.outcome === 'rate_limited') {
+    redirect(membersUrl(orgId, { error: INVITE_LIMIT_MESSAGE, panel: 'invite' }));
+  }
+  if (result.outcome === 'account_failed') {
     redirect(membersUrl(orgId, { error: 'Konto konnte nicht angelegt werden.', panel: 'invite' }));
   }
-
-  // Already a member? (multi-org accounts are fine, duplicates are not)
-  const { data: existing } = await admin
-    .from('org_members')
-    .select('user_id')
-    .eq('org_id', orgId)
-    .eq('user_id', userId)
-    .maybeSingle();
-  if (existing) {
+  if (result.outcome === 'already_member') {
     redirect(
       membersUrl(orgId, { error: 'Diese E-Mail-Adresse ist bereits im Team.', panel: 'invite' })
     );
   }
-
-  const { error: memberError } = await admin.from('org_members').insert({
-    org_id: orgId,
-    user_id: userId,
-    role: parsed.role,
-    permissions: parsed.permissions,
-  });
-  if (memberError) {
-    if (created) await admin.auth.admin.deleteUser(userId); // roll back the fresh account
+  if (result.outcome === 'member_failed') {
     redirect(
       membersUrl(orgId, { error: 'Mitglied konnte nicht angelegt werden.', panel: 'invite' })
     );
   }
-
-  // Mail is best-effort: the membership stands, "Einladung erneut senden"
-  // retries. The failure REASON is surfaced (red banner) — env problems
-  // (RESEND_FROM/APP_URL missing in Vercel) were invisible behind a vague
-  // notice (owner report 2026-07-24). Reasons are config/API messages, never
-  // mail content (§7).
-  try {
-    if (created) {
-      const link = await buildPasswordSetupLink(admin, email);
-      await sendInviteMail({ to: email, orgName, link });
-    } else {
-      await sendAddedToTeamMail({ to: email, orgName });
-    }
-  } catch (err) {
-    const reason = (err instanceof Error ? err.message : 'Unbekannter Fehler').slice(0, 140);
+  if (result.outcome === 'mail_failed') {
+    // The failure REASON is surfaced (red banner) — env problems
+    // (RESEND_FROM/APP_URL missing in Vercel) were invisible behind a vague
+    // notice (owner report 2026-07-24). Reasons are config/API messages, never
+    // mail content (§7).
     redirect(
       membersUrl(orgId, {
-        error: `Mitglied angelegt, aber die E-Mail schlug fehl: ${reason} — nach Behebung „Einladung erneut senden" nutzen.`,
+        error: `Mitglied angelegt, aber die E-Mail schlug fehl: ${result.reason} — nach Behebung „Einladung erneut senden" nutzen.`,
       })
     );
   }
@@ -182,9 +164,10 @@ export async function inviteMember(formData: FormData): Promise<void> {
   revalidatePath('/settings/members');
   redirect(
     membersUrl(orgId, {
-      notice: created
-        ? `Einladung an ${email} gesendet.`
-        : `${email} wurde zum Team hinzugefügt (bestehendes Konto).`,
+      notice:
+        result.outcome === 'invited'
+          ? `Einladung an ${email} gesendet.`
+          : `${email} wurde zum Team hinzugefügt (bestehendes Konto).`,
     })
   );
 }
@@ -315,6 +298,9 @@ export async function resendInvite(formData: FormData): Promise<void> {
   const { data: userData } = await admin.auth.admin.getUserById(userId);
   const email = userData.user?.email;
   if (!email) redirect(membersUrl(orgId, { error: 'E-Mail-Adresse wurde nicht gefunden.' }));
+
+  // counts against the same daily cap as a new invitation — it is a mail as well
+  if (!(await inviteAllowed(orgId))) redirect(membersUrl(orgId, { error: INVITE_LIMIT_MESSAGE }));
 
   const { data: orgRow } = await admin
     .from('organizations')

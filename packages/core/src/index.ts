@@ -20,6 +20,7 @@ export * from './ticket-service.js';
 export * from './test-conversations.js';
 export * from './test-phase.js';
 export * from './signup.js';
+export * from './onboarding.js';
 export * from './hubspot-rules.js';
 export * from './demo.js';
 export * from './contact.js';

@@ -151,5 +151,6 @@ export async function finishSignup(
       `/login?notice=${encodeURIComponent('Dein Konto ist angelegt. Bitte melde dich jetzt an.')}`
     );
   }
-  redirect('/');
+  // the setup wizard (Phase 16c); without one waiting it passes on into the app
+  redirect('/willkommen');
 }
