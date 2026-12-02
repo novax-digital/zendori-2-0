@@ -7,6 +7,11 @@
 > (Stand: Juli 2026). Platzhalter in eckigen Klammern ausfüllen und das Dokument vor der
 > ersten Verwendung gegenüber Kunden juristisch prüfen lassen. Die internen Hinweise am Ende
 > des Dokuments vor der Weitergabe entfernen.
+>
+> **Stand 02.12.2026:** Die Fassung für Kunden liegt als **`AVV_Zendori.pdf`** in diesem Ordner
+> (Aufbau des Versendio-AVV, auf Zendori angepasst). Quelle ist `avv-zendori.html`; das PDF
+> entsteht neu mit `node docs/legal/build-avv.mjs`. Diese Vorlage bleibt als Arbeitsgrundlage mit
+> den internen Hinweisen stehen.
 
 ---
 

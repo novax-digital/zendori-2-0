@@ -43,7 +43,7 @@ export async function submitSignup(
 
   // the page does not show the form while the sign-up is closed (lib/legal.ts);
   // a request that comes anyway gets the same answer
-  if (!signupOpen()) return fail('Die Registrierung ist noch nicht freigeschaltet.');
+  if (!signupOpen()) return fail('Die Registrierung ist gerade geschlossen.');
 
   // a field no person sees or fills in: a bot gets the same answer as a success
   if (text(formData.get('website')) !== '') redirect(SENT);

@@ -13,7 +13,7 @@ const INITIAL: SignupFormState = { error: null, values: { name: '', company: '',
 /**
  * "A", "A und die B", "A, die B und die C" — each one a link that opens in a
  * new tab. The caller writes the first article ("die AGB …"); every further
- * document brings its own (all three are "die").
+ * document brings its own (all of them are "die").
  */
 function DocumentLinks({ documents }: { documents: LegalDocument[] }) {
   return (
@@ -36,7 +36,7 @@ export default function RegisterForm({
 }: {
   /** Proves the form was rendered a moment ago (empty when not configured). */
   renderToken: string;
-  /** What the checkbox links: terms and agreement are accepted, the privacy policy is noted. */
+  /** What the checkbox links: the terms are accepted, the privacy policy is noted. */
   documents: LegalDocument[];
 }) {
   const [state, action] = useActionState(submitSignup, INITIAL);
@@ -91,7 +91,7 @@ export default function RegisterForm({
       />
       <label className="authx-check">
         <input type="checkbox" name="accept" required />
-        {/* the page renders this form only with all three documents (signupOpen) */}
+        {/* the page renders this form only with terms and privacy policy (signupOpen) */}
         <span>
           Ich akzeptiere die <DocumentLinks documents={accepted} /> und habe die{' '}
           <DocumentLinks documents={noted} /> zur Kenntnis genommen.

@@ -1,0 +1,905 @@
+<!doctype html>
+<!--
+  Vertrag zur Auftragsverarbeitung (AVV) für Zendori — Quelle des PDFs
+  docs/legal/AVV_Zendori.pdf. Aufbau und Vertragsklauseln folgen der AVV, die die
+  Novax Digital GmbH bereits für ein anderes Produkt verwendet; angepasst sind
+  alle produktbezogenen Teile (Präambel, § 1, § 2, § 4, § 7, § 9, Anlagen 1 bis
+  3); § 12 nennt zusätzlich die unterzeichnete Fassung auf Wunsch. PDF neu erzeugen: node docs/legal/build-avv.mjs
+  Ändert sich die Liste der Subauftragsverarbeiter (Anlage 3), sind die Kunden
+  nach § 5 Abs. 2 vier Wochen vorher zu informieren — Stand und Version im Kopf
+  und in build-avv.mjs anpassen.
+-->
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <title>Vertrag zur Auftragsverarbeitung (AVV) – Zendori</title>
+    <style>
+      @font-face {
+        font-family: 'Inter';
+        font-weight: 400;
+        src: url('../../apps/web/src/fonts/Inter-Regular.ttf') format('truetype');
+      }
+      @font-face {
+        font-family: 'Inter';
+        font-weight: 500;
+        src: url('../../apps/web/src/fonts/Inter-Medium.ttf') format('truetype');
+      }
+      @font-face {
+        font-family: 'Inter';
+        font-weight: 600;
+        src: url('../../apps/web/src/fonts/Inter-SemiBold.ttf') format('truetype');
+      }
+      @font-face {
+        font-family: 'Inter';
+        font-weight: 700;
+        src: url('../../apps/web/src/fonts/Inter-Bold.ttf') format('truetype');
+      }
+
+      :root {
+        --ink: #0f172a;
+        --text: #1e293b;
+        --muted: #5b677a;
+        --line: #cbd5e1;
+        --accent: #0b7480;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        font-family: 'Inter', Helvetica, Arial, sans-serif;
+        font-size: 9.6pt;
+        line-height: 1.5;
+        color: var(--text);
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      body {
+        margin: 0;
+      }
+      /* a clause or a list item stays in one piece — none is longer than a few lines */
+      p,
+      li {
+        orphans: 3;
+        widows: 3;
+        break-inside: avoid;
+      }
+      p {
+        margin: 0 0 6pt;
+      }
+      strong {
+        font-weight: 600;
+        color: var(--ink);
+      }
+      /* words that must not break at their hyphen ("E-" / "Mail") */
+      .nb {
+        white-space: nowrap;
+      }
+
+      /* --- head of the document --- */
+      h1 {
+        margin: 0;
+        font-size: 19pt;
+        line-height: 1.2;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        color: var(--ink);
+      }
+      .subtitle {
+        margin: 3pt 0 0;
+        font-size: 11pt;
+        color: var(--text);
+      }
+      .version {
+        margin: 2pt 0 0;
+        font-size: 8.6pt;
+        color: var(--muted);
+      }
+      .rule {
+        height: 1.5pt;
+        margin: 9pt 0 16pt;
+        background: var(--accent);
+      }
+
+      /* --- sections --- */
+      h2 {
+        margin: 16pt 0 6pt;
+        font-size: 12pt;
+        line-height: 1.3;
+        font-weight: 700;
+        color: var(--ink);
+        break-after: avoid;
+      }
+      h2.annex {
+        margin-top: 22pt;
+        font-size: 13pt;
+      }
+      /* the measures and the list of sub-processors each start on a page of their own */
+      h2.annex.new-page {
+        break-before: page;
+        margin-top: 0;
+      }
+      h3 {
+        margin: 12pt 0 4pt;
+        font-size: 9.8pt;
+        font-weight: 700;
+        color: var(--ink);
+        break-after: avoid;
+      }
+      ol.clauses {
+        margin: 0;
+        padding-left: 17pt;
+      }
+      ol.clauses > li {
+        margin-bottom: 5pt;
+        padding-left: 4pt;
+      }
+      ul.dash {
+        margin: 0 0 4pt;
+        padding: 0;
+        list-style: none;
+      }
+      ul.dash > li {
+        position: relative;
+        margin-bottom: 3.5pt;
+        padding-left: 17pt;
+      }
+      ul.dash > li::before {
+        content: '–';
+        position: absolute;
+        left: 2pt;
+      }
+
+      /* --- parties --- */
+      .party {
+        margin: 2pt 0 10pt 17pt;
+      }
+      .party p {
+        margin: 0;
+      }
+      .fill {
+        display: grid;
+        grid-template-columns: 78pt 1fr;
+        column-gap: 8pt;
+        row-gap: 9pt;
+        margin: 8pt 0 2pt;
+        font-size: 8.6pt;
+        color: var(--muted);
+      }
+      .fill span:nth-child(even) {
+        border-bottom: 0.6pt solid #64748b;
+        height: 12pt;
+      }
+
+      /* --- table of sub-processors --- */
+      table {
+        width: 100%;
+        table-layout: fixed;
+        margin: 6pt 0 8pt;
+        border-collapse: collapse;
+        font-size: 8.4pt;
+        line-height: 1.42;
+      }
+      thead {
+        display: table-header-group;
+      }
+      th {
+        padding: 5pt 6pt;
+        background: #0f2f3a;
+        color: #ffffff;
+        font-weight: 600;
+        text-align: left;
+        vertical-align: top;
+        border: 0.6pt solid #0f2f3a;
+      }
+      td {
+        padding: 5pt 6pt;
+        vertical-align: top;
+        border: 0.6pt solid var(--line);
+      }
+      tr {
+        break-inside: avoid;
+      }
+      col.c-nr {
+        width: 5%;
+      }
+      col.c-who {
+        width: 20%;
+      }
+      col.c-what {
+        width: 30%;
+      }
+      col.c-where {
+        width: 15%;
+      }
+      col.c-how {
+        width: 30%;
+      }
+      .note {
+        font-size: 8.8pt;
+      }
+
+      /* --- signatures --- */
+      .signatures {
+        break-inside: avoid;
+        margin-top: 8pt;
+      }
+      .sign-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        column-gap: 34pt;
+        margin-top: 44pt;
+      }
+      .sign-grid div {
+        padding-top: 5pt;
+        border-top: 0.6pt solid #334155;
+        font-size: 9pt;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Vertrag zur Auftragsverarbeitung (AVV)</h1>
+    <p class="subtitle">gemäß Art.&nbsp;28 Datenschutz-Grundverordnung (DSGVO)</p>
+    <p class="version">Stand: 2.&nbsp;Dezember 2026 · Version 1.0</p>
+    <div class="rule"></div>
+
+    <h2 style="margin-top: 0">Parteien</h2>
+    <p><strong>Verantwortlicher</strong> (nachfolgend „Kunde“):</p>
+    <div class="party">
+      <p>
+        Das Unternehmen, das die Plattform nutzt und Vertragspartner des Hauptvertrags ist. Wird
+        dieser Vertrag gesondert unterzeichnet, ist es hier einzutragen:
+      </p>
+      <div class="fill">
+        <span>Firma</span><span></span> <span>Anschrift</span><span></span>
+        <span>vertreten durch</span><span></span>
+      </div>
+    </div>
+    <p><strong>Auftragsverarbeiter</strong> (nachfolgend „Anbieter“):</p>
+    <div class="party">
+      <p>Novax Digital GmbH</p>
+      <p>Schierholzstr.&nbsp;27</p>
+      <p>30655 Hannover</p>
+      <p>vertreten durch: Philipp Polley, Christoph Pfad</p>
+      <p>Handelsregister: Amtsgericht Hannover, HRB&nbsp;220589</p>
+      <p><span class="nb">E-Mail</span>: info@zendori.ai</p>
+    </div>
+    <p>
+      Der Anbieter betreibt unter <strong>zendori.ai</strong> die Plattform „Zendori“ für den
+      Kundenservice über mehrere Kanäle mit KI-Agenten (nachfolgend „Plattform“).
+    </p>
+
+    <h2>Präambel</h2>
+    <p>
+      Der Kunde nutzt die Plattform, um Anfragen seiner Kunden und Interessenten über Website-Chat,
+      <span class="nb">E-Mail</span> und Kontaktformulare, WhatsApp und Telefon entgegenzunehmen, in einem gemeinsamen
+      Posteingang zu bearbeiten und mit Unterstützung von KI-Agenten zu beantworten. Dabei
+      verarbeitet der Anbieter personenbezogene Daten im Auftrag und nach Weisung des Kunden.
+      Dieser Vertrag konkretisiert die datenschutzrechtlichen Pflichten der Parteien nach
+      Art.&nbsp;28 DSGVO. Er ist Bestandteil des Nutzungsvertrags über die Plattform (nachfolgend
+      „Hauptvertrag“).
+    </p>
+
+    <h2>§&nbsp;1 Gegenstand und Dauer der Verarbeitung</h2>
+    <ol class="clauses">
+      <li>
+        Gegenstand der Verarbeitung ist die Erbringung der im Hauptvertrag vereinbarten Leistungen:
+        Entgegennahme, Speicherung, Anzeige und Beantwortung von Anfragen über die vom Kunden
+        eingerichteten Kanäle (Website-Chat, <span class="nb">E-Mail</span> und Formulare, WhatsApp, Telefon) in einem
+        gemeinsamen Posteingang, einschließlich Kontakt- und Ticketverwaltung, Wissensdatenbank,
+        KI-gestützter Auswertung und Beantwortung der Anfragen, Übergabe an Mitarbeiter des Kunden
+        sowie der vom Kunden aktivierten Integrationen.
+      </li>
+      <li>
+        Die Dauer der Verarbeitung entspricht der Laufzeit des Hauptvertrags. §&nbsp;9 (Löschung und
+        Rückgabe) bleibt unberührt.
+      </li>
+    </ol>
+
+    <h2>§&nbsp;2 Art, Zweck und Umfang der Verarbeitung</h2>
+    <ol class="clauses">
+      <li>
+        Art und Zweck der Verarbeitung, die Kategorien personenbezogener Daten und die Kategorien
+        betroffener Personen ergeben sich aus <strong>Anlage&nbsp;1</strong>.
+      </li>
+      <li>
+        Die zentrale Datenhaltung (Datenbank, Dateispeicher, Authentifizierung) und die
+        Hintergrundverarbeitung erfolgen in Rechenzentren in der Europäischen Union (Frankfurt am
+        Main und weitere Standorte in Deutschland). Für einzelne Funktionen — insbesondere
+        KI-Verarbeitung, <span class="nb">E-Mail</span>-Dienst, WhatsApp und Telefonie — setzt der Anbieter
+        Subauftragsverarbeiter mit Sitz in den USA ein (<strong>Anlage&nbsp;3</strong>).
+        Übermittlungen in Drittländer erfolgen nur unter den Voraussetzungen des §&nbsp;6.
+      </li>
+    </ol>
+
+    <h2>§&nbsp;3 Pflichten des Anbieters</h2>
+    <ol class="clauses">
+      <li>
+        Der Anbieter verarbeitet personenbezogene Daten ausschließlich auf dokumentierte Weisung des
+        Kunden (§&nbsp;4), sofern er nicht durch das Recht der Union oder der Mitgliedstaaten zur
+        Verarbeitung verpflichtet ist; in einem solchen Fall teilt der Anbieter dem Kunden diese
+        rechtlichen Anforderungen vor der Verarbeitung mit, sofern das betreffende Recht eine solche
+        Mitteilung nicht wegen eines wichtigen öffentlichen Interesses verbietet.
+      </li>
+      <li>
+        Der Anbieter gewährleistet, dass sich die zur Verarbeitung befugten Personen zur
+        Vertraulichkeit verpflichtet haben oder einer angemessenen gesetzlichen
+        Verschwiegenheitspflicht unterliegen.
+      </li>
+      <li>
+        Der Anbieter trifft alle gemäß Art.&nbsp;32 DSGVO erforderlichen technischen und
+        organisatorischen Maßnahmen (TOM). Die zum Vertragsschluss implementierten Maßnahmen sind in
+        <strong>Anlage&nbsp;2</strong> beschrieben. Der Anbieter darf die Maßnahmen an den Stand der
+        Technik anpassen, sofern das vereinbarte Schutzniveau nicht unterschritten wird.
+      </li>
+      <li>
+        Der Anbieter unterstützt den Kunden mit geeigneten technischen und organisatorischen
+        Maßnahmen dabei, Anfragen betroffener Personen nach Kapitel&nbsp;III der DSGVO zu
+        beantworten (§&nbsp;7).
+      </li>
+      <li>
+        Der Anbieter unterstützt den Kunden unter Berücksichtigung der Art der Verarbeitung und der
+        ihm zur Verfügung stehenden Informationen bei der Einhaltung der in Art.&nbsp;32 bis 36
+        DSGVO genannten Pflichten (Sicherheit der Verarbeitung, Meldung von Verletzungen,
+        Datenschutz-Folgenabschätzung, vorherige Konsultation).
+      </li>
+      <li>
+        Der Anbieter meldet dem Kunden Verletzungen des Schutzes personenbezogener Daten
+        unverzüglich nach Bekanntwerden (§&nbsp;8).
+      </li>
+      <li>
+        Der Anbieter löscht oder gibt nach Abschluss der Erbringung der Verarbeitungsleistungen alle
+        personenbezogenen Daten nach Wahl des Kunden zurück (§&nbsp;9), sofern nicht nach
+        Unionsrecht oder dem Recht der Mitgliedstaaten eine Pflicht zur Speicherung besteht.
+      </li>
+      <li>
+        Ansprechpartner für Datenschutzfragen beim Anbieter: Geschäftsführung der Novax Digital
+        GmbH, <span class="nb">E-Mail</span>: info@zendori.ai.
+      </li>
+    </ol>
+
+    <h2>§&nbsp;4 Weisungsbefugnis des Kunden</h2>
+    <ol class="clauses">
+      <li>
+        Der Kunde erteilt Weisungen grundsätzlich über die Funktionen der Plattform (z.&nbsp;B.
+        Anlegen, Aktivieren und Löschen von Kanälen; Einstellungen der KI-Agenten wie „Nur
+        Entwürfe“, „Autopilot“ oder „Reine Annahme“; Pflege der Wissensdatenbank; Übergaberegeln;
+        Aktivieren von Integrationen und der Gesprächsaufzeichnung im Telefon-Kanal). Darüber
+        hinausgehende Weisungen erfolgen in Textform an die in §&nbsp;3 Abs.&nbsp;8 genannte
+        Adresse.
+      </li>
+      <li>
+        Der Anbieter informiert den Kunden unverzüglich, wenn er der Auffassung ist, dass eine
+        Weisung gegen die DSGVO oder andere Datenschutzbestimmungen verstößt. Er ist berechtigt, die
+        Ausführung der betreffenden Weisung bis zur Bestätigung oder Änderung durch den Kunden
+        auszusetzen.
+      </li>
+    </ol>
+
+    <h2>§&nbsp;5 Subauftragsverarbeiter</h2>
+    <ol class="clauses">
+      <li>
+        Der Kunde erteilt dem Anbieter die <strong>allgemeine Genehmigung</strong> zur Einschaltung
+        der in <strong>Anlage&nbsp;3</strong> aufgeführten Subauftragsverarbeiter.
+      </li>
+      <li>
+        Der Anbieter informiert den Kunden über beabsichtigte Änderungen (Hinzuziehung oder
+        Ersetzung von Subauftragsverarbeitern) in Textform an die im Kundenkonto hinterlegte
+        <span class="nb">E-Mail</span>-Adresse — mindestens <strong>vier Wochen</strong> vor Wirksamwerden. Der Kunde kann
+        der Änderung aus wichtigem datenschutzrechtlichen Grund widersprechen. Kommt keine
+        einvernehmliche Lösung zustande, ist jede Partei berechtigt, den Hauptvertrag zum Zeitpunkt
+        des Wirksamwerdens der Änderung außerordentlich zu kündigen.
+      </li>
+      <li>
+        Der Anbieter erlegt jedem Subauftragsverarbeiter im Wege eines Vertrags dieselben
+        Datenschutzpflichten auf, die in diesem Vertrag festgelegt sind, insbesondere hinreichende
+        Garantien für geeignete technische und organisatorische Maßnahmen (Art.&nbsp;28 Abs.&nbsp;4
+        DSGVO). Kommt der Subauftragsverarbeiter seinen Pflichten nicht nach, haftet der Anbieter
+        gegenüber dem Kunden für die Einhaltung der Pflichten des Subauftragsverarbeiters.
+      </li>
+      <li>
+        Keine Subauftragsverarbeitung im Sinne dieses Vertrags sind Leistungen, die der Anbieter in
+        eigener datenschutzrechtlicher Verantwortung bezieht (siehe Anlage&nbsp;3,
+        Abschnitt&nbsp;B), sowie Systeme und Konten bei Drittanbietern, die der Kunde selbst mit der
+        Plattform verbindet (siehe Anlage&nbsp;3, Abschnitt&nbsp;C).
+      </li>
+    </ol>
+
+    <h2>§&nbsp;6 Verarbeitung in Drittländern</h2>
+    <ol class="clauses">
+      <li>
+        Eine Verarbeitung in Drittländern (außerhalb EU/EWR) findet nur statt, wenn die
+        Voraussetzungen der Art.&nbsp;44&nbsp;ff. DSGVO erfüllt sind — insbesondere auf Grundlage
+        eines Angemessenheitsbeschlusses (z.&nbsp;B. EU-US Data Privacy Framework) oder der
+        EU-Standardvertragsklauseln (SCC) einschließlich erforderlicher zusätzlicher Maßnahmen.
+      </li>
+      <li>
+        Die je Subauftragsverarbeiter einschlägigen Transfermechanismen sind in
+        <strong>Anlage&nbsp;3</strong> ausgewiesen.
+      </li>
+    </ol>
+
+    <h2>§&nbsp;7 Unterstützung bei Betroffenenrechten</h2>
+    <ol class="clauses">
+      <li>
+        Der Kunde kann die im Auftrag verarbeiteten Daten über die Plattform einsehen
+        (Konversationen, Kontakte, Tickets, Inhalte der Wissensdatenbank), Kontaktdaten berichtigen
+        sowie Tickets und Inhalte der Wissensdatenbank löschen. Soweit die Plattform eine Auskunft,
+        Berichtigung, Löschung oder Herausgabe nicht als Funktion bereitstellt, führt der Anbieter
+        sie auf Weisung des Kunden durch — in der Regel innerhalb von 14&nbsp;Tagen.
+      </li>
+      <li>
+        Wendet sich eine betroffene Person unmittelbar an den Anbieter, leitet dieser das Ersuchen
+        unverzüglich an den Kunden weiter und beantwortet es nicht selbst, sofern keine gesetzliche
+        Pflicht besteht.
+      </li>
+    </ol>
+
+    <h2>§&nbsp;8 Meldung von Datenschutzverletzungen</h2>
+    <ol class="clauses">
+      <li>
+        Der Anbieter meldet dem Kunden jede Verletzung des Schutzes personenbezogener Daten, die im
+        Auftrag verarbeitete Daten betrifft, <strong>unverzüglich</strong>, spätestens jedoch
+        innerhalb von 48&nbsp;Stunden nach Bekanntwerden, an die im Kundenkonto hinterlegte
+        <span class="nb">E-Mail</span>-Adresse.
+      </li>
+      <li>
+        Die Meldung enthält, soweit bekannt, die Angaben nach Art.&nbsp;33 Abs.&nbsp;3 DSGVO (Art
+        der Verletzung, Kategorien und ungefähre Zahl der Betroffenen und Datensätze,
+        wahrscheinliche Folgen, ergriffene und vorgeschlagene Maßnahmen).
+      </li>
+      <li>
+        Die Meldung an die Aufsichtsbehörde und die Benachrichtigung betroffener Personen
+        (Art.&nbsp;33, 34 DSGVO) obliegen dem Kunden; der Anbieter unterstützt hierbei.
+      </li>
+    </ol>
+
+    <h2>§&nbsp;9 Löschung und Rückgabe</h2>
+    <ol class="clauses">
+      <li>
+        Während der Vertragslaufzeit kann der Kunde die im Auftrag verarbeiteten Daten jederzeit
+        über die Plattform einsehen. Löschungen und Exporte, die die Plattform nicht als Funktion
+        anbietet, nimmt der Anbieter auf Weisung des Kunden vor (§&nbsp;7 Abs.&nbsp;1).
+      </li>
+      <li>
+        Nach Beendigung des Hauptvertrags löscht der Anbieter alle im Auftrag verarbeiteten
+        personenbezogenen Daten — einschließlich Konversationen, Kontakten, Tickets,
+        Wissensdatenbank samt Suchindizes, Dateianhängen und Gesprächsaufzeichnungen — innerhalb von
+        30&nbsp;Tagen, sofern keine gesetzlichen Aufbewahrungspflichten entgegenstehen (insbesondere
+        handels- und steuerrechtliche Pflichten für Abrechnungsdaten). Abrechnungsdaten werden in
+        diesem Fall für die Dauer der gesetzlichen Fristen gesperrt und anschließend gelöscht.
+      </li>
+      <li>
+        Verlangt der Kunde dies bis spätestens 14&nbsp;Tage nach Vertragsende in Textform, stellt
+        der Anbieter ihm vor der Löschung einen Export der Daten in einem strukturierten, gängigen
+        und maschinenlesbaren Format bereit.
+      </li>
+    </ol>
+
+    <h2>§&nbsp;10 Nachweise und Kontrollen</h2>
+    <ol class="clauses">
+      <li>
+        Der Anbieter stellt dem Kunden alle erforderlichen Informationen zum Nachweis der Einhaltung
+        der in Art.&nbsp;28 DSGVO niedergelegten Pflichten zur Verfügung — insbesondere diese
+        Vereinbarung, die TOM-Beschreibung (Anlage&nbsp;2) sowie vorhandene Nachweise und
+        Zertifizierungen der Subauftragsverarbeiter.
+      </li>
+      <li>
+        Der Kunde ist berechtigt, die Einhaltung dieses Vertrags zu überprüfen — vorrangig durch
+        Einholung von Selbstauskünften und vorhandenen Prüfnachweisen, bei berechtigtem Anlass auch
+        durch Inspektionen. Inspektionen erfolgen nach angemessener Vorankündigung (mindestens
+        14&nbsp;Kalendertage), zu üblichen Geschäftszeiten, ohne Störung des Betriebsablaufs und
+        unter Wahrung von Geschäftsgeheimnissen; für Rechenzentren der Subauftragsverarbeiter gelten
+        deren Prüf- und Nachweisverfahren.
+      </li>
+    </ol>
+
+    <h2>§&nbsp;11 Haftung</h2>
+    <p>
+      Für die Haftung der Parteien gelten Art.&nbsp;82 DSGVO sowie die Haftungsregelungen des
+      Hauptvertrags.
+    </p>
+
+    <h2>§&nbsp;12 Laufzeit und Kündigung</h2>
+    <p>
+      Dieser Vertrag beginnt mit Einbeziehung in den Hauptvertrag und endet mit dessen Beendigung.
+      Eine gesonderte Kündigung dieses Vertrags ist ausgeschlossen; das Recht zur außerordentlichen
+      Kündigung aus wichtigem Grund bleibt unberührt. Auf Wunsch stellt der Anbieter dem Kunden eine
+      unterzeichnete Fassung dieses Vertrags bereit.
+    </p>
+
+    <h2>§&nbsp;13 Schlussbestimmungen</h2>
+    <ol class="clauses">
+      <li>Änderungen und Ergänzungen dieses Vertrags bedürfen der Textform.</li>
+      <li>
+        Bei Widersprüchen zwischen diesem Vertrag und dem Hauptvertrag gehen die Regelungen dieses
+        Vertrags in datenschutzrechtlichen Fragen vor.
+      </li>
+      <li>Es gilt das Recht der Bundesrepublik Deutschland.</li>
+      <li>
+        Sollten einzelne Bestimmungen unwirksam sein, bleibt die Wirksamkeit der übrigen
+        Bestimmungen unberührt.
+      </li>
+    </ol>
+
+    <!-- ================================================================== -->
+    <h2 class="annex">Anlage&nbsp;1 — Gegenstand der Verarbeitung</h2>
+
+    <h3>Art und Zweck der Verarbeitung</h3>
+    <ul class="dash">
+      <li>
+        Entgegennahme, Speicherung und Anzeige von Anfragen über die eingerichteten Kanäle,
+        einschließlich Anhängen und Mediendateien
+      </li>
+      <li>
+        Automatisierte Auswertung eingehender Nachrichten: Sprache, Anliegen, Priorität, Erkennung
+        von Spam und automatischen Antworten
+      </li>
+      <li>
+        Automatisierte Übernahme von Kontakt- und Vorgangsdaten aus Nachrichten (z.&nbsp;B. Name,
+        <span class="nb">E-Mail</span>-Adresse, Telefonnummer, Unternehmen, Anliegen) und Anlage von Tickets
+      </li>
+      <li>
+        KI-gestützte Antwortvorschläge auf Grundlage der Wissensdatenbank des Kunden; automatischer
+        Versand von Antworten nur, wenn der Kunde dies einstellt
+      </li>
+      <li>
+        Bei Nutzung des Telefon-Kanals: Gesprächsführung durch einen KI-Sprachassistenten,
+        Gesprächsprotokolle (Transkripte), Weiterleitung an Mitarbeiter des Kunden;
+        Gesprächsaufzeichnung nur, wenn der Kunde sie einschaltet
+      </li>
+      <li>Transkription eingehender Sprachnachrichten</li>
+      <li>
+        Übergabe an Mitarbeiter des Kunden, Zuweisung, interne Notizen und Benachrichtigungen
+      </li>
+      <li>
+        Aufbau und Durchsuchen der Wissensdatenbank aus Inhalten des Kunden (Websites, Dateien,
+        Texte)
+      </li>
+      <li>
+        Formulare des Kunden: Entgegennahme der Einsendungen und Weiterleitung per <span class="nb">E-Mail</span> an vom
+        Kunden benannte Adressen
+      </li>
+      <li>
+        Auf Veranlassung des Kunden: Übertragung von Konversationen, Tickets und Kontaktdaten in
+        dessen eigene Systeme (Anlage&nbsp;3, Abschnitt&nbsp;C)
+      </li>
+      <li>Benutzerverwaltung für die Mitarbeiter des Kunden</li>
+    </ul>
+
+    <h3>Kategorien betroffener Personen</h3>
+    <ul class="dash">
+      <li>
+        Kunden, Interessenten und sonstige Personen, die den Kunden über die eingerichteten Kanäle
+        kontaktieren (einschließlich Ansprechpartnern bei Geschäftskunden)
+      </li>
+      <li>
+        Mitarbeiter und sonstige Nutzer des Kunden (Kontoinhaber, eingeladene Teammitglieder)
+      </li>
+    </ul>
+
+    <h3>Kategorien personenbezogener Daten</h3>
+    <ul class="dash">
+      <li>
+        Stamm- und Kontaktdaten der Kontakte: Name, Unternehmen, <span class="nb">E-Mail</span>-Adresse, Telefonnummer,
+        WhatsApp-Kennung
+      </li>
+      <li>
+        Kommunikationsinhalte: Chat-, <span class="nb">E-Mail</span>- und WhatsApp-Nachrichten einschließlich Anhängen und
+        Mediendateien, Formular-Einsendungen, interne Notizen; Art und Sensibilität bestimmen der
+        Kunde und die anfragenden Personen durch den Inhalt
+      </li>
+      <li>
+        Sprach- und Anrufdaten (nur Telefon-Kanal): Rufnummern, Gesprächsinhalte, Transkripte;
+        Aufzeichnungen nur bei eingeschalteter Aufzeichnung
+      </li>
+      <li>
+        Abgeleitete Daten: Einordnungen der KI (z.&nbsp;B. Anliegen, Priorität), aus Nachrichten
+        übernommene Kontakt- und Vorgangsdaten, Antwortentwürfe
+      </li>
+      <li>
+        Vorgangs- und Metadaten: Tickets, Status, Zuweisungen, Zeitstempel, Kanalzuordnung;
+        <span class="nb">IP-Adressen</span> bei Nutzung von Chat und Formularen (kurzzeitig, zur Missbrauchsabwehr)
+      </li>
+      <li>
+        Konto- und Nutzungsdaten der Mitarbeiter des Kunden: Name, <span class="nb">E-Mail</span>-Adresse, Rolle und
+        Berechtigungen
+      </li>
+    </ul>
+
+    <h3>Besondere Kategorien (Art.&nbsp;9 DSGVO)</h3>
+    <p>
+      Die Plattform ist nicht auf besondere Kategorien personenbezogener Daten ausgerichtet. Teilen
+      anfragende Personen solche Daten von sich aus mit oder enthalten Inhalte des Kunden solche
+      Daten, bleibt der Kunde für die Rechtsgrundlage verantwortlich; die Verarbeitung erfolgt
+      ausschließlich zur Erbringung der vereinbarten Leistungen.
+    </p>
+
+    <!-- ================================================================== -->
+    <h2 class="annex new-page">
+      Anlage&nbsp;2 — Technische und organisatorische Maßnahmen (Art.&nbsp;32 DSGVO)
+    </h2>
+
+    <h3>1. Zugangs- und Zugriffskontrolle</h3>
+    <ul class="dash">
+      <li>
+        Zugriff auf die Plattform nur mit persönlichem Konto. Konten entstehen durch Registrierung
+        mit bestätigter <span class="nb">E-Mail</span>-Adresse oder durch Einladung eines Inhabers oder Admins; Passwörter
+        werden ausschließlich als kryptografische Hashes gespeichert
+      </li>
+      <li>
+        Rollenmodell mit abgestuften Rechten (Inhaber, Admin, Mitarbeiter); Mitarbeiter mit
+        einzeln vergebenen Bereichsrechten und optionaler Beschränkung auf einzelne Kanäle —
+        serverseitig durchgesetzt
+      </li>
+      <li>
+        Strikte Mandantentrennung auf Datenbankebene: Row-Level-Security-Richtlinien auf allen
+        Tabellen; jeder Nutzer kann ausschließlich Datensätze der eigenen Organisation abrufen
+      </li>
+      <li>
+        Dateianhänge, Dateien der Wissensdatenbank und Gesprächsaufzeichnungen liegen in privaten
+        Speicherbereichen; Auslieferung ausschließlich über kurzlebige signierte URLs, niemals
+        öffentlich
+      </li>
+      <li>
+        Administrative Systemzugriffe (Service-Schlüssel) existieren nur serverseitig und werden
+        nicht an Clients ausgeliefert; der Administrationsbereich des Anbieters ist getrennt
+        abgesichert
+      </li>
+    </ul>
+
+    <h3>2. Übertragungskontrolle</h3>
+    <ul class="dash">
+      <li>
+        Transportverschlüsselung (TLS) für sämtliche Verbindungen: Browser ↔ Plattform, Plattform ↔
+        Datenbank/Speicher, Plattform ↔ Subauftragsverarbeiter
+      </li>
+      <li>
+        Eingehende Zustellungen der Kanal-Dienstleister (Webhooks) werden kryptografisch auf
+        Echtheit geprüft; nicht prüfbare Zustellungen werden verworfen
+      </li>
+      <li>
+        Aufrufe an Systeme des Kunden (Integrationen) erfolgen nur an öffentliche https-Adressen,
+        signiert und ohne Weiterleitungen
+      </li>
+    </ul>
+
+    <h3>3. Eingabe- und Auftragskontrolle</h3>
+    <ul class="dash">
+      <li>
+        Serverseitige Validierung aller Eingaben; Schutz vor doppelter Verarbeitung auf allen
+        Eingangskanälen
+      </li>
+      <li>
+        Statusänderungen an Tickets und Übergaben an Mitarbeiter werden als Ereignisprotokoll
+        gespeichert (Nachvollziehbarkeit)
+      </li>
+      <li>
+        Nachrichteninhalte und Kontaktdaten werden nicht in Anwendungs-Logs geschrieben; Protokolle
+        der KI-Verarbeitung enthalten nur Metadaten (Modell, Dauer, Kosten)
+      </li>
+      <li>
+        Automatischer Versand von KI-Antworten nur nach ausdrücklicher Einstellung durch den Kunden
+        und oberhalb einer einstellbaren Sicherheitsschwelle; andernfalls bleiben KI-Antworten
+        Entwürfe zur Prüfung durch Mitarbeiter. Dateien aus der Wissensdatenbank versendet der
+        KI-Agent nur, wenn ein Inhaber oder Admin die Datei dafür freigegeben hat
+      </li>
+      <li>
+        Weisungsgebundene Verarbeitung; Subauftragsverarbeiter sind vertraglich gebunden (§&nbsp;5)
+      </li>
+    </ul>
+
+    <h3>4. Verfügbarkeitskontrolle und Belastbarkeit</h3>
+    <ul class="dash">
+      <li>Betrieb in professionellen Rechenzentren mit redundanter Infrastruktur</li>
+      <li>Automatisierte Datenbank-Backups durch den Datenbank-Dienstleister</li>
+      <li>
+        Wiederholbare Verarbeitungsschritte verhindern Doppelverarbeitung und Datenverlust bei
+        Störungen (Duplikatschutz, Wiederholung nach Fehlern)
+      </li>
+      <li>
+        Die Hintergrundverarbeitung läuft ohne eingehende Netzwerkzugänge; Software-Stände werden
+        versionsgebunden ausgerollt
+      </li>
+      <li>
+        Schutz der öffentlichen Zugänge (Chat, Formulare, Registrierung) vor Missbrauch durch
+        Ratenbegrenzung und weitere Prüfungen
+      </li>
+    </ul>
+
+    <h3>5. Verschlüsselung ruhender Daten</h3>
+    <ul class="dash">
+      <li>
+        Datenbank und Objektspeicher sind serverseitig verschlüsselt (AES-256 auf
+        Infrastrukturebene der Dienstleister); Zugangsdaten zu Drittsystemen (Kanäle, Telefonie,
+        Integrationen) werden zusätzlich anwendungsseitig verschlüsselt gespeichert; Schlüssel für
+        die Schnittstelle des Kunden werden nur als Hash gespeichert
+      </li>
+    </ul>
+
+    <h3>6. Trennungskontrolle</h3>
+    <ul class="dash">
+      <li>
+        Mandantentrennung per Row-Level-Security (siehe 1.); auch die Hintergrundverarbeitung
+        arbeitet ausnahmslos organisationsbezogen. Die Trennung ist durch automatisierte Tests
+        abgesichert
+      </li>
+      <li>
+        Trennung von Produktiv- und Vorschau-Umgebung; Testgespräche sind gekennzeichnet und lösen
+        keine Tickets, Benachrichtigungen oder Übertragungen an Drittsysteme aus
+      </li>
+    </ul>
+
+    <h3>7. Löschkonzept</h3>
+    <ul class="dash">
+      <li>
+        Löschen von Tickets und Inhalten der Wissensdatenbank durch den Kunden in der Plattform;
+        Löschung einzelner Konversationen und Kontakte durch den Anbieter auf Weisung (§&nbsp;7)
+      </li>
+      <li>
+        Vollständige Löschung aller Daten des Kunden nach Vertragsende, einschließlich Suchindizes,
+        Dateianhängen und Gesprächsaufzeichnungen (§&nbsp;9)
+      </li>
+      <li>
+        Gesprächsaufzeichnungen werden nach dem Gespräch in den Speicher in der EU übernommen und
+        beim Telefonie-Dienstleister gelöscht
+      </li>
+    </ul>
+
+    <!-- ================================================================== -->
+    <h2 class="annex new-page">Anlage&nbsp;3 — Subauftragsverarbeiter</h2>
+
+    <h3>A. Genehmigte Subauftragsverarbeiter</h3>
+    <table>
+      <colgroup>
+        <col class="c-nr" />
+        <col class="c-who" />
+        <col class="c-what" />
+        <col class="c-where" />
+        <col class="c-how" />
+      </colgroup>
+      <thead>
+        <tr>
+          <th>Nr.</th>
+          <th>Unternehmen</th>
+          <th>Leistung</th>
+          <th>Ort der Verarbeitung</th>
+          <th>Transfermechanismus</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>1</td>
+          <td>Supabase, Inc., 970 Toa Payoh North #07-04, Singapur / USA</td>
+          <td>
+            Datenbank, Authentifizierung, Dateispeicher, Echtzeit-Übertragung (sämtliche Daten der
+            Plattform)
+          </td>
+          <td>EU (Frankfurt am Main)</td>
+          <td>Verarbeitung in der EU; für Support-Zugriffe: <span class="nb">EU-Standardvertragsklauseln</span></td>
+        </tr>
+        <tr>
+          <td>2</td>
+          <td>Vercel Inc., 440 N Barranca Ave #4133, Covina, CA 91723, USA</td>
+          <td>
+            Hosting und Ausführung der Anwendung und ihrer Schnittstellen (Chat-Fenster, Formulare,
+            Eingang der Kanal-Dienstleister)
+          </td>
+          <td>EU (Frankfurt am Main); Sitz: USA</td>
+          <td>EU-US Data Privacy Framework, <span class="nb">EU-Standardvertragsklauseln</span></td>
+        </tr>
+        <tr>
+          <td>3</td>
+          <td>Hetzner Online GmbH, Industriestr. 25, 91710 Gunzenhausen, Deutschland</td>
+          <td>
+            Server für die Hintergrundverarbeitung (KI-Verarbeitung, Wissensdatenbank,
+            Synchronisation, Telefon-Sitzungen)
+          </td>
+          <td>Deutschland</td>
+          <td>Nicht erforderlich (Verarbeitung in Deutschland)</td>
+        </tr>
+        <tr>
+          <td>4</td>
+          <td>Anthropic, PBC, 500 Howard Street, San Francisco, CA 94105, USA</td>
+          <td>
+            KI-Sprachmodelle: Einordnung von Nachrichten, Übernahme von Kontakt- und Vorgangsdaten,
+            Antwortentwürfe und automatische Antworten, Auswertung von Bildern der Wissensdatenbank
+          </td>
+          <td>USA</td>
+          <td>EU-US Data Privacy Framework, <span class="nb">EU-Standardvertragsklauseln</span></td>
+        </tr>
+        <tr>
+          <td>5</td>
+          <td>OpenAI Ireland Ltd., Dublin, Irland / OpenAI, L.L.C., USA</td>
+          <td>
+            Aufbereitung von Texten für die Suche in der Wissensdatenbank (Embeddings);
+            Transkription eingehender Sprachnachrichten
+          </td>
+          <td>USA</td>
+          <td><span class="nb">EU-Standardvertragsklauseln</span>; EU-US Data Privacy Framework, soweit zertifiziert</td>
+        </tr>
+        <tr>
+          <td>6</td>
+          <td>Resend, Inc., USA</td>
+          <td>
+            <span class="nb">E-Mail</span>-Empfang über Eingangsadressen und <span class="nb">E-Mail</span>-Versand —
+            <strong>nur bei Nutzung von <span class="nb">E-Mail</span>-Kanälen, Formularen und
+            <span class="nb">E-Mail</span>-Benachrichtigungen</strong>
+          </td>
+          <td>USA</td>
+          <td><span class="nb">EU-Standardvertragsklauseln</span>; EU-US Data Privacy Framework, soweit zertifiziert</td>
+        </tr>
+        <tr>
+          <td>7</td>
+          <td>Twilio Inc., USA</td>
+          <td>
+            WhatsApp-Nachrichten, Rufnummern und Telefonanbindung, Gesprächsaufzeichnung —
+            <strong>nur bei Nutzung des WhatsApp- oder Telefon-Kanals</strong>; Aufzeichnungen nur
+            bei eingeschalteter Aufzeichnung
+          </td>
+          <td>USA</td>
+          <td><span class="nb">EU-Standardvertragsklauseln</span>; EU-US Data Privacy Framework, soweit zertifiziert</td>
+        </tr>
+        <tr>
+          <td>8</td>
+          <td>xAI Corp., USA</td>
+          <td>
+            KI-Sprachassistent (Spracherkennung, Gesprächsführung, Sprachausgabe) —
+            <strong>nur bei Nutzung des Telefon-Kanals</strong>
+          </td>
+          <td>USA</td>
+          <td><span class="nb">EU-Standardvertragsklauseln</span>; EU-US Data Privacy Framework, soweit zertifiziert</td>
+        </tr>
+        <tr>
+          <td>9</td>
+          <td>Upstash, Inc., USA</td>
+          <td>
+            Ratenbegrenzung der öffentlichen Zugänge zur Missbrauchsabwehr (<span class="nb">IP-Adressen</span> und
+            technische Kennungen, keine Nachrichteninhalte)
+          </td>
+          <td>EU</td>
+          <td>Verarbeitung in der EU; im Übrigen <span class="nb">EU-Standardvertragsklauseln</span></td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="note">
+      <strong>Hinweis zu Nr.&nbsp;6 bis 8:</strong> Diese Dienstleister werden nur eingesetzt, wenn
+      der Kunde den jeweiligen Kanal oder die jeweilige Funktion einrichtet.
+    </p>
+
+    <h3>B. Dienstleister in eigener Verantwortung des Anbieters (keine Subauftragsverarbeiter)</h3>
+    <p>
+      Folgende Dienstleister verarbeiten keine Auftragsdaten des Kunden (keine Nachrichten, keine
+      Kontakte), sondern ausschließlich Daten, die der Anbieter als eigener Verantwortlicher
+      verarbeitet (Vertrags- und Abrechnungsdaten des Kunden). Sie werden aus Transparenzgründen
+      genannt:
+    </p>
+    <ul class="dash">
+      <li>
+        <strong>Stripe Payments Europe, Ltd.</strong> (Dublin, Irland) — Zahlungsabwicklung (Einzug
+        der Rechnungsbeträge per SEPA-Lastschrift oder Karte)
+      </li>
+      <li>
+        <strong>Resend, Inc.</strong> (USA) — Versand von Konto- und Transaktions-<span class="nb">E-Mail</span>s an den
+        Kunden, z.&nbsp;B. Registrierung, Einladungen und Rechnungen (EU-Standardvertragsklauseln)
+      </li>
+    </ul>
+
+    <h3>C. Vom Kunden aktivierte Integrationen (keine Subauftragsverarbeiter)</h3>
+    <p>
+      Verbindet der Kunde eigene Systeme oder eigene Konten bei Drittanbietern mit der Plattform
+      (derzeit möglich: <strong>HubSpot</strong> für die Übertragung von Konversationen und Tickets;
+      <strong>eigene Endsysteme</strong> über die API-Integration; <strong>eigene
+      MCP-Server</strong>), erfolgt dies auf Veranlassung und in Verantwortung des Kunden im
+      Verhältnis zu seinem jeweiligen Anbieter. Die Plattform greift dabei ausschließlich mit den
+      vom Kunden hinterlegten Zugangsdaten auf dessen eigenes System zu.
+    </p>
+
+    <div class="signatures">
+      <h2>Unterschriften</h2>
+      <div class="sign-grid">
+        <div>Datum, Unterschrift Kunde</div>
+        <div>Datum, Unterschrift Anbieter</div>
+      </div>
+    </div>
+  </body>
+</html>

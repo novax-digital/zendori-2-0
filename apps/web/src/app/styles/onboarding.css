@@ -457,3 +457,366 @@
     transition: none;
   }
 }
+
+/* ============================================================================
+   Checklist at the bottom right of the app (components/onboarding/
+   SetupChecklist.tsx, Phase 16d). It floats above the page — so it is one of
+   the few things with a shadow — but below menus (50) and drawers (60): an open
+   drawer covers it. App tokens only; it follows light and dark by itself.
+   ========================================================================== */
+
+.setup-check {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 40;
+  max-width: calc(100vw - 24px);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--text);
+  /* a form page lifts it above its save bar: it glides there instead of jumping
+     (the bar arrives a moment after the list while the page is still loading) */
+  transition: bottom 0.2s ease;
+}
+
+/* A form page keeps its save bar at the bottom edge (.save-bar, 65px): the list
+   sits above the bar instead of on it. */
+.app-shell:has(.save-bar) > .setup-check {
+  bottom: 85px;
+}
+/* Room at the end of what scrolls, as high as the folded list — the last row of
+   a page can always be scrolled clear of it. */
+.app-shell:has(> .setup-check) .page-body,
+.app-shell:has(> .setup-check) .page-rail,
+.app-shell:has(> .setup-check) .inbox-context {
+  padding-bottom: 88px;
+}
+
+/* folded: a pill with the progress */
+.setup-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 14px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+  animation: setup-in 0.2s ease-out both;
+}
+.setup-pill:hover {
+  border-color: var(--border-strong);
+}
+.setup-pill:focus-visible,
+.setup-icon-btn:focus-visible,
+.setup-tick:focus-visible,
+.setup-link:focus-visible,
+.setup-item-main:focus-visible,
+.setup-resume:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+.setup-pill:focus-visible {
+  box-shadow: var(--shadow-pop), var(--ring);
+}
+.setup-pill-label {
+  font-weight: 600;
+}
+.setup-pill-count {
+  font-size: var(--fs-small);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.setup-pill svg:last-child {
+  color: var(--text-muted);
+}
+
+.setup-ring-track,
+.setup-ring-value {
+  fill: none;
+  stroke-width: 3;
+}
+.setup-ring-track {
+  stroke: var(--surface-2);
+}
+.setup-ring-value {
+  stroke: var(--primary);
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.4s ease;
+}
+
+/* open: the card */
+.setup-card {
+  width: 340px;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+  animation: setup-in 0.2s ease-out both;
+}
+@keyframes setup-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.setup-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 12px 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.setup-head-text {
+  flex: 1;
+  min-width: 0;
+}
+.setup-title {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+.setup-sub {
+  margin: 0;
+  font-size: var(--fs-small);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.setup-icon-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.setup-icon-btn:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+/* the wizard itself is still open */
+.setup-resume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: var(--fs-small);
+  font-weight: 600;
+  text-decoration: none;
+}
+.setup-resume svg:last-child {
+  margin-left: auto;
+}
+
+.setup-items {
+  margin: 0;
+  padding: 6px 0;
+  list-style: none;
+}
+.setup-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 0 12px 0 16px;
+}
+.setup-item:hover {
+  background: var(--surface-sunken);
+}
+.setup-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+}
+.setup-mark--done {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+  animation: wiz-pop 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+}
+.setup-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 10px 0;
+  border-radius: var(--r-sm);
+  color: inherit;
+  text-decoration: none;
+}
+.setup-item-title {
+  font-weight: 500;
+  color: var(--ink);
+}
+.setup-item.is-done .setup-item-title {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--border-strong);
+}
+.setup-item-help {
+  font-size: var(--fs-small);
+  line-height: 18px;
+  color: var(--text-muted);
+}
+.setup-item-arrow {
+  flex: none;
+  margin-top: 12px;
+  color: var(--text-subtle);
+}
+.setup-tick {
+  flex: none;
+  height: 28px;
+  margin-top: 7px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  font: inherit;
+  font-size: var(--fs-small);
+  font-weight: 500;
+  color: var(--ink);
+  cursor: pointer;
+}
+.setup-tick:hover {
+  background: var(--surface-2);
+}
+.setup-tick[disabled] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* "Abhaken" could not be saved */
+.setup-error {
+  margin: 0;
+  padding: 0 16px 10px 48px;
+  font-size: var(--fs-small);
+  line-height: 18px;
+  color: var(--danger);
+}
+
+.setup-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-small);
+  color: var(--text-muted);
+}
+.setup-link {
+  padding: 2px 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  font: inherit;
+  font-size: var(--fs-small);
+  color: var(--text-muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.setup-link:hover {
+  color: var(--ink);
+}
+
+/* everything is done: one line, then it closes itself */
+.setup-check--done {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 340px;
+  padding: 12px 10px 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  animation: setup-in 0.2s ease-out both;
+}
+.setup-check--done .setup-mark {
+  margin-top: 0;
+}
+.setup-done-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: var(--fs-small);
+  color: var(--text-muted);
+}
+.setup-done-text strong {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* for screen readers only: "erledigt" / "offen" behind a title */
+.setup-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .setup-check {
+    right: 12px;
+    bottom: 12px;
+  }
+  .app-shell:has(.save-bar) > .setup-check {
+    bottom: 77px;
+  }
+  /* the save button of a form page sits at the left of its bar: on a narrow
+     screen the pill is the ring and the count, so the two never meet */
+  .setup-pill-label {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .setup-check {
+    transition: none;
+  }
+  .setup-pill,
+  .setup-card,
+  .setup-check--done,
+  .setup-mark--done {
+    animation: none;
+  }
+  .setup-ring-value {
+    transition: none;
+  }
+}
+@media print {
+  .setup-check {
+    display: none;
+  }
+}

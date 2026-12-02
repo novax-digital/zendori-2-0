@@ -6,6 +6,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { signOut } from '@/app/actions';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import BillingSetupBanner from './billing/BillingSetupBanner';
+import SetupChecklist from './onboarding/SetupChecklist';
 import ThemeToggle from './ThemeToggle';
 import Icon, { type IconName } from './ui/Icon';
 import { useDismiss } from './ui/useDismiss';
@@ -532,6 +533,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </Suspense>
         {children}
       </main>
+      {/* what a customer who signed up by themselves has set up so far (Phase 16d) */}
+      <Suspense fallback={null}>
+        <SetupChecklist />
+      </Suspense>
     </div>
   );
 }

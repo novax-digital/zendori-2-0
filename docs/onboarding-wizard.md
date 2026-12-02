@@ -1,4 +1,4 @@
-# Einrichtungs-Assistent nach der Anmeldung (Phase 16c, Migration 0052)
+# Einrichtungs-Assistent und Checkliste nach der Anmeldung (Phase 16c + 16d, Migration 0052)
 
 Owner-Wunsch 2026-11-27: Nach der Selbst-Anmeldung kommt ein Assistent. „Möchtest du direkt einen
 Agenten anlegen?“ — dann entsteht ein Text-Agent mit einem Webchat-Kanal, alles als Entwurf. Gibt
@@ -6,8 +6,8 @@ der Kunde seine Website an, zieht sich der Agent daraus selbst Wissen und Identi
 Teammitglieder einladen. Jeder Schritt lässt sich überspringen; am Ende ist man in der App.
 
 Stand: **Migration 0052 ist seit dem 02.12.2026 eingespielt.** Offen ist der Worker-Deploy — er
-muss vor dem Öffnen der Registrierung laufen (siehe „Ausrollen“). Die Checkliste unten rechts ist
-Phase 16d.
+muss vor dem Öffnen der Registrierung laufen (siehe „Ausrollen“). Die **Checkliste unten rechts**
+(Phase 16d) hat ihren eigenen Abschnitt weiter unten; sie braucht keine Migration.
 
 ## Der Ablauf
 
@@ -92,6 +92,99 @@ Testphase kostenlos. Höchstens 20 Identitäts-Anfragen je Organisation und Stun
   jeder eine Organisation anlegen, und eine Einladung ist eine Mail im Namen dieser Organisation an
   eine frei gewählte Adresse. (Die Grenze läuft über Upstash und ist ohne Upstash nicht aktiv.)
 
+## Checkliste unten rechts (Phase 16d)
+
+Owner-Wunsch 2026-11-27: Nach dem Assistenten zeigt die App unten rechts eine Checkliste. Agent und
+Kanal angelegt — Haken dran. Teammitglieder eingeladen — Haken dran. Als letzter Punkt „Kanal
+testen“: Er erledigt sich, wenn man zum Beispiel den Webchat testet, oder wenn man den Haken selbst
+setzt.
+
+**Keine Migration, keine neue Umgebungsvariable, keine neue Abhängigkeit.**
+
+### Was sie zeigt
+
+| Punkt | Erledigt, wenn … | Ein Klick führt … |
+|---|---|---|
+| Ersten Agenten anlegen | die Organisation mindestens einen Agenten hat | zu „Neuer Agent“, danach zur Agenten-Liste |
+| Ersten Kanal anlegen | es mindestens einen Kanal gibt, auch als Entwurf | zu „Neuer Kanal“, danach zur Kanal-Liste |
+| Team einladen | außer dem Inhaber noch jemand im Team ist | zu „Mitglied einladen“, danach zur Team-Seite |
+| Kanal testen | das erste Gespräch da ist **oder** jemand „Abhaken“ gedrückt hat | in den Reiter „Test“ des Website-Chats; ohne Chat zur Kanal-Liste |
+
+- **„Kanal testen“** hakt sich mit dem ersten Gespräch ab, egal über welchen Kanal: eine Nachricht
+  im Reiter „Test“, eine Mail an die Intake-Adresse, ein Anruf. Der Knopf **„Abhaken“** ist für
+  alles, wovon Zendori nichts sieht.
+- Die ersten drei Haken **folgen dem Bestand** — gespeichert wird dafür nichts. Wer seinen einzigen
+  Agenten wieder löscht, hat den Punkt wieder offen.
+- Die Liste sieht bei jedem Seitenwechsel, alle 20 Sekunden und beim Zurückkehren ins Fenster
+  nach. Die Haken erscheinen von selbst, ohne dass die Seite neu lädt.
+- Sind alle vier erledigt, steht dort zehn Sekunden **„Alles eingerichtet.“**, dann schließt sich
+  die Liste für immer. **„Checkliste ausblenden“** (mit Rückfrage) schließt sie vorher.
+- Ist der Assistent noch nicht beendet (jemand hat die App direkt geöffnet), steht oben in der
+  Liste **„Assistent fortsetzen“**.
+
+**Wer sie sieht:** dieselbe Person wie den Assistenten — wer die Organisation selbst angemeldet
+hat. Eingeladene Mitglieder, ein zweiter Inhaber und betreiber-angelegte Organisationen sehen sie
+nie. Wer in mehreren Organisationen ist, sieht sie nur in der eigenen.
+
+### Wo sie sich zurückhält
+
+- **Offene Karte** auf den Übersichtsseiten (Agenten, Kanäle, Wissen, Team, Einstellungen). Mit dem
+  Pfeil wird sie zur kleinen Marke „Einrichtung 2 von 4“; das merkt sich der Browser.
+- **Nur die Marke** dort, wo jemand an einer Sache arbeitet: Posteingang, Tickets, jeder Editor
+  (ein Agent, ein Kanal, ein Formular …) und auf dem Handy. Dort auf- und zuklappen gilt nur für
+  den Moment.
+- **Gar nicht** neben der Chat-Vorschau eines Kanals (Reiter „Design“ und „Test“ — in der Ecke
+  sitzt das Chat-Fenster), im Plattform-Bereich und im Assistenten selbst.
+- Sie liegt unter Menüs und seitlichen Fenstern, sitzt über der Speichern-Leiste einer
+  Formularseite statt auf ihr, und jede Seite lässt am Ende so viel Platz, dass sich die letzte
+  Zeile unter der Marke hervorscrollen lässt.
+
+### Technik der Checkliste
+
+| Was | Wo |
+|---|---|
+| Regeln: was erledigt ist, wohin ein Punkt führt | `packages/core/src/onboarding.ts` (`checklistItems`, `checklistComplete`) |
+| Anzeige | `apps/web/src/components/onboarding/SetupChecklist.tsx` (einmal in `AppShell`), Stil in `apps/web/src/app/styles/onboarding.css` |
+| Lesen | `GET /api/onboarding/checklist?org=…` → `loadSetupChecklist` in `apps/web/src/lib/onboarding.ts` |
+| Abhaken, Ausblenden | `apps/web/src/app/willkommen/checklist-actions.ts` |
+
+- Der Zustand steht in `org_onboarding.wizard`: `testedAt` (von Hand abgehakt) und
+  `checklistClosedAt` (fertig oder ausgeblendet). Mehr speichert die Liste nicht.
+- Gelesen wird mit der Sitzung des Mitglieds: Die Zeile gehört nur ihm (RLS), gezählt wird, was es
+  sehen darf. Geschrieben wird wie beim Assistenten mit der Service Role, nachdem die Aktion die
+  Zeile mit der Sitzung gelesen hat.
+- Wer keine Liste hat — also fast jeder —, wird je Organisation einmal gefragt und dann fünf
+  Minuten nicht wieder (eine Anfrage, eine Datenbank-Abfrage). Nur wer eine Liste hat, fragt
+  regelmäßig nach.
+- Nichts hängt davon ab, dass die Seite neu gerendert wird (CLAUDE.md §12): Die Liste holt ihren
+  Stand selbst und zeigt Abhaken und Ausblenden sofort an.
+- Vor Migration 0052 (die Tabelle fehlt) gibt es keine Liste, und nichts bricht.
+
+### Testanleitung Checkliste
+
+Voraussetzung: eine selbst angemeldete Organisation (Testanleitung oben, Schritte 1–2), im
+Assistenten gleich oben rechts **„Einrichtung überspringen“**.
+
+1. Du landest im Posteingang. Unten rechts steht die Marke **„Einrichtung 0 von 4“**. Klick sie an.
+   **Erwartet:** die Karte „Deine Einrichtung“ mit vier offenen Punkten: Ersten Agenten anlegen,
+   Ersten Kanal anlegen, Team einladen, Kanal testen.
+2. Klick **„Ersten Agenten anlegen“**. **Erwartet:** die Agenten-Seite mit dem Fenster „Neuer
+   Agent“; die Liste liegt darunter. Leg einen Agenten an. **Erwartet:** spätestens nach dem
+   nächsten Seitenwechsel ist der Punkt abgehakt („1 von 4 erledigt“).
+3. Öffne **Kanäle** und leg einen Kanal „Chat“ an (er entsteht als Entwurf). **Erwartet:** „Ersten
+   Kanal anlegen“ ist abgehakt; die Karte ist auf der Kanal-Seite offen.
+4. Öffne den Kanal. **Erwartet:** auf „Allgemein“ und „Einbetten“ nur die Marke, auf **„Design“ und
+   „Test“ gar keine Liste**.
+5. Schreib im Reiter **„Test“** eine Nachricht und geh zurück zu **Kanäle**. **Erwartet:** „Kanal
+   testen“ ist abgehakt („3 von 4 erledigt“), ohne dass du etwas angeklickt hast.
+6. Lade unter **Team** jemanden ein. **Erwartet:** der vierte Haken; die Liste zeigt „Alles
+   eingerichtet.“ und verschwindet nach etwa zehn Sekunden. Nach dem Neuladen bleibt sie weg.
+7. Zweiter Durchgang mit einer neuen Anmeldung: Klick bei „Kanal testen“ auf **„Abhaken“**.
+   **Erwartet:** Der Punkt ist sofort erledigt und bleibt es nach dem Neuladen.
+8. Klick **„Checkliste ausblenden“**. **Erwartet:** die Rückfrage „Die Checkliste verschwindet
+   dauerhaft.“ mit „Ausblenden“ und „Abbrechen“. „Ausblenden“ entfernt sie für immer.
+9. Melde dich als eingeladenes Mitglied an. **Erwartet:** keine Liste.
+
 ## Technik
 
 | Was | Wo |
@@ -136,12 +229,13 @@ Testphase kostenlos. Höchstens 20 Identitäts-Anfragen je Organisation und Stun
    nur aus der Adresse und trägt ihn nicht in den Agenten ein. Das Wissen wird in jedem Fall
    eingelesen.
 
-Die Registrierung selbst ist weiter geschlossen, bis `LEGAL_DPA_URL` gesetzt ist (docs/signup.md) —
-erst danach kann ein echter Kunde den Assistenten sehen.
+Seit der Owner-Entscheidung vom 02.12.2026 ist die Registrierung offen (docs/signup.md) — jede
+neue Anmeldung sieht den Assistenten. Deshalb gehört der Worker vor dem Web-Deploy auf den neuen
+Stand.
 
 ## Testanleitung
 
-Voraussetzung: „Ausrollen“ 1–3 und eine offene Registrierung. Nimm eine Adresse mit eigener Domain,
+Voraussetzung: „Ausrollen“ 1–3. Nimm eine Adresse mit eigener Domain,
 die noch kein Zendori-Konto hat.
 
 1. Auf `/register` anmelden, Link aus der Mail öffnen, Passwort festlegen. **Erwartet:** Du landest
@@ -232,15 +326,36 @@ die noch kein Zendori-Konto hat.
   überschreiben, private Adressen, Datenbank ohne die neuen Spalten), Block „Setup wizard (0052)“
   in `packages/core/test/rls.test.ts`.
 
+**Checkliste (Phase 16d), geprüft am 02.12.2026:**
+
+- **Im Browser** gegen dieselben Attrappen, im Entwicklungs-Modus und im Produktions-Build: je 86
+  Prüfungen (der Produktions-Build dreimal hintereinander), keine Meldung in der Browser-Konsole.
+  Alles offen mit den vier Punkten, ihren Zielen und dem leeren Ring; „Neuer Agent“ liegt über der
+  Liste; Haken von selbst — nach 20 Sekunden ohne Klick, beim Zurückkehren ins Fenster und beim
+  Seitenwechsel ohne Neuladen; „Abhaken“ samt Meldung, wenn das Speichern scheitert; Abschluss
+  „Alles eingerichtet.“ und Schließen nach zehn Sekunden; ein Testgespräch und ein echtes Gespräch
+  haken „Kanal testen“ ab; Ausblenden mit Rückfrage und Abbrechen; ein- und ausklappen mit
+  gemerkter Einstellung; nur die Marke in Posteingang, Tickets, Agenten-Editor und auf dem Handy;
+  20 px über der Speichern-Leiste; keine Liste auf „Test“ und „Design“ eines Chats, im
+  Plattform-Bereich und im Assistenten; keine Liste für eingeladene Kollegin, zweite Inhaberin,
+  fremde Organisation, Datenbank ohne die Tabelle; die App fragt für sie genau einmal; „Assistent
+  fortsetzen“; Wechsel zwischen zwei Organisationen; dunkles Design.
+- **Assistent (125 Prüfungen) und Anmeldung (75) noch einmal in beiden Modi** mit der Liste in der
+  App: unverändert grün.
+- typecheck, lint, 1.440 Tests und der Build sind grün. Neu im Block „checklist after the wizard“
+  von `packages/core/test/onboarding.test.ts` (63 Tests in der Datei).
+
 ## Nicht geprüft
 
 - Der Weg über den **echten** Worker in Produktion (Anfrage → Startseite lesen → Identität in den
   Agenten) und das echte Supabase-Auth; die Einladungs-Mails in echten Postfächern.
 - Die Obergrenze für Einladungen gegen das echte Upstash.
+- **Checkliste:** gegen die echte Datenbank ist nichts gelaufen — insbesondere nicht, was ein
+  Mitglied mit seiner Sitzung zählen darf (Agenten, Kanäle, Mitglieder, Gespräche; der Inhaber sieht
+  alles). Der echte Reiter „Test“ wurde nicht benutzt: Das Testgespräch stand in der Attrappe.
 
 ## Offen
 
-- **Checkliste unten rechts** (Phase 16d).
 - **Rechte neuer Mitarbeiter:** Einstellungen → Team schlägt für neue Mitarbeiter nur den
   Posteingang vor, der Assistent vergibt Posteingang **und** Tickets. Angleichen?
 - Der Assistent liest für die Identität nur die Startseite. Reicht das nicht (Startseite ohne Text),

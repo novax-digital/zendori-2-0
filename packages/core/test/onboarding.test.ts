@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CHECKLIST_KEYS,
   EMPTY_WIZARD,
   NO_WIZARD_STATUS,
   WIZARD_DEFAULT_AGENT_NAME,
   WIZARD_MEMBER_PERMISSIONS,
+  checklistComplete,
+  checklistItems,
   identityStatusOf,
   knowledgeStatusOf,
   nextWizardStep,
@@ -39,6 +42,8 @@ describe('parseWizardState', () => {
       sourceId: null,
       promptRequestId: null,
       invited: 2,
+      testedAt: '2026-12-02T08:00:00.000Z',
+      checklistClosedAt: null,
     };
     expect(parseWizardState(stored)).toEqual(stored);
   });
@@ -267,6 +272,94 @@ describe('what the wizard says while the website is being read', () => {
     expect(wizardStatusPending({ ...NO_WIZARD_STATUS, knowledge: 'working' })).toBe(true);
     expect(wizardStatusPending({ ...NO_WIZARD_STATUS, identity: 'applied', knowledge: 'done' })).toBe(false);
     expect(wizardStatusPending({ ...NO_WIZARD_STATUS, identity: 'failed', knowledge: 'failed' })).toBe(false);
+  });
+});
+
+// The checklist at the bottom right of the app (Phase 16d).
+describe('checklist after the wizard', () => {
+  const ORG = '33333333-3333-4333-8333-333333333333';
+  const nothing = { agents: 0, channels: 0, members: 1, conversations: 0, chatChannelId: null };
+  const untouched = { testedAt: null };
+  const done = (items: { key: string; done: boolean }[]) =>
+    Object.fromEntries(items.map((item) => [item.key, item.done]));
+
+  it('has four items in a fixed order: agent, channel, team, test', () => {
+    expect(checklistItems(ORG, nothing, untouched).map((item) => item.key)).toEqual([
+      ...CHECKLIST_KEYS,
+    ]);
+    expect(CHECKLIST_KEYS).toEqual(['agent', 'channel', 'team', 'test']);
+  });
+
+  it('a fresh organization (only its owner) has everything open', () => {
+    const items = checklistItems(ORG, nothing, untouched);
+    expect(done(items)).toEqual({ agent: false, channel: false, team: false, test: false });
+    expect(checklistComplete(items)).toBe(false);
+  });
+
+  it('agent and channel are done when one exists', () => {
+    const items = checklistItems(ORG, { ...nothing, agents: 1, channels: 2 }, untouched);
+    expect(done(items)).toEqual({ agent: true, channel: true, team: false, test: false });
+  });
+
+  it('the team is done when somebody besides the owner is in it', () => {
+    expect(done(checklistItems(ORG, { ...nothing, members: 1 }, untouched)).team).toBe(false);
+    expect(done(checklistItems(ORG, { ...nothing, members: 2 }, untouched)).team).toBe(true);
+    // a count that could not be read is "nobody yet", never "done"
+    expect(done(checklistItems(ORG, { ...nothing, members: 0 }, untouched)).team).toBe(false);
+  });
+
+  it('"Kanal testen" is done by the first conversation — or by ticking it', () => {
+    expect(done(checklistItems(ORG, { ...nothing, conversations: 1 }, untouched)).test).toBe(true);
+    expect(done(checklistItems(ORG, nothing, { testedAt: '2026-12-02T08:00:00.000Z' })).test).toBe(true);
+    expect(done(checklistItems(ORG, nothing, untouched)).test).toBe(false);
+  });
+
+  it('complete only when all four are done', () => {
+    const facts = { agents: 1, channels: 1, members: 3, conversations: 4, chatChannelId: null };
+    expect(checklistComplete(checklistItems(ORG, facts, untouched))).toBe(true);
+    expect(checklistComplete(checklistItems(ORG, { ...facts, members: 1 }, untouched))).toBe(false);
+    expect(checklistComplete([])).toBe(false);
+  });
+
+  it('an open item leads to where it is done, a done one to where its result lives', () => {
+    const open = Object.fromEntries(checklistItems(ORG, nothing, untouched).map((i) => [i.key, i.href]));
+    expect(open).toEqual({
+      agent: `/settings/agents?org=${ORG}&panel=new`,
+      channel: `/settings/channels?org=${ORG}&panel=new`,
+      team: `/settings/members?org=${ORG}&panel=invite`,
+      test: `/settings/channels?org=${ORG}`,
+    });
+    const CHAT = '44444444-4444-4444-8444-444444444444';
+    const set = Object.fromEntries(
+      checklistItems(
+        ORG,
+        { agents: 1, channels: 1, members: 2, conversations: 0, chatChannelId: CHAT },
+        untouched
+      ).map((i) => [i.key, i.href])
+    );
+    expect(set).toEqual({
+      agent: `/settings/agents?org=${ORG}`,
+      channel: `/settings/channels?org=${ORG}`,
+      team: `/settings/members?org=${ORG}`,
+      // the "Test" tab of the website chat
+      test: `/settings/channels/${CHAT}?org=${ORG}&tab=test`,
+    });
+  });
+
+  it('the stored state keeps the tick and the "put away" mark, and survives a broken value', () => {
+    const state = parseWizardState({
+      step: 'done',
+      testedAt: '2026-12-02T08:00:00.000Z',
+      checklistClosedAt: '2026-12-02T09:00:00.000Z',
+    });
+    expect(state.testedAt).toBe('2026-12-02T08:00:00.000Z');
+    expect(state.checklistClosedAt).toBe('2026-12-02T09:00:00.000Z');
+    expect(parseWizardState({ testedAt: 7, checklistClosedAt: '' })).toEqual(EMPTY_WIZARD);
+    // a row written before the checklist existed has neither
+    expect(parseWizardState({ step: 'done', invited: 2 })).toMatchObject({
+      testedAt: null,
+      checklistClosedAt: null,
+    });
   });
 });
 

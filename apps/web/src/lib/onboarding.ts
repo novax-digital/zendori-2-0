@@ -1,17 +1,21 @@
 import 'server-only';
 import {
   NO_WIZARD_STATUS,
+  checklistItems,
   createLogger,
   identityStatusOf,
   knowledgeStatusOf,
   parseWizardState,
+  type ChecklistFacts,
+  type SetupChecklist,
   type SupabaseClient,
   type WizardState,
   type WizardStatus,
 } from '@zendori/core';
 
-// The setup wizard, server side (Phase 16c, migration 0052,
-// docs/onboarding-wizard.md): where the state lives and how it is read.
+// The setup wizard and the checklist that follows it, server side (Phase 16c/d,
+// migration 0052, docs/onboarding-wizard.md): where the state lives and how it
+// is read.
 //
 // One row per self-registered organization in `org_onboarding`. The person who
 // signed up reads it with their own session (RLS: nobody else can); it is
@@ -116,4 +120,93 @@ export async function loadWizardStatus(
     }
   }
   return status;
+}
+
+// --- the checklist that follows the wizard (Phase 16d) -----------------------------------
+
+export interface OnboardingRow {
+  orgId: string;
+  state: WizardState;
+  /** The wizard was finished or skipped. */
+  wizardDone: boolean;
+}
+
+/**
+ * The onboarding row of this person — for one organization, or (without
+ * `orgId`) the first one they have. Unlike loadPendingWizard it also answers
+ * after the wizard is done: the checklist lives on.
+ */
+export async function loadOnboarding(
+  supabase: SupabaseClient,
+  userId: string,
+  orgId?: string
+): Promise<OnboardingRow | null> {
+  let query = supabase
+    .from('org_onboarding')
+    .select('org_id, wizard, wizard_done_at')
+    .eq('user_id', userId);
+  if (orgId) query = query.eq('org_id', orgId);
+  const { data, error } = await query.order('created_at', { ascending: true }).limit(1);
+  if (error || !data || data.length === 0) return null;
+  const row = data[0] as { org_id: string; wizard: unknown; wizard_done_at: string | null };
+  return {
+    orgId: row.org_id,
+    state: parseWizardState(row.wizard),
+    wizardDone: row.wizard_done_at !== null,
+  };
+}
+
+/** What the organization has so far, counted with the member's own session (RLS). */
+async function loadChecklistFacts(
+  supabase: SupabaseClient,
+  orgId: string
+): Promise<ChecklistFacts> {
+  const [agents, channels, members, conversations] = await Promise.all([
+    supabase.from('agents').select('id', { count: 'exact', head: true }).eq('org_id', orgId),
+    supabase
+      .from('channels')
+      .select('id, type, config')
+      .eq('org_id', orgId)
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('org_members')
+      .select('user_id', { count: 'exact', head: true })
+      .eq('org_id', orgId),
+    // any conversation, test or not: the first one shows that a channel works
+    supabase.from('conversations').select('id', { count: 'exact', head: true }).eq('org_id', orgId),
+  ]);
+  // an old-style test channel (config.test) reaches no customer — it is not "a channel"
+  const real = ((channels.data ?? []) as { id: string; type: string; config: unknown }[]).filter(
+    (channel) => (channel.config as { test?: unknown } | null)?.test !== true
+  );
+  const chat = real.find(
+    (channel) =>
+      channel.type === 'chat' && (channel.config as { widget?: unknown } | null)?.widget === true
+  );
+  return {
+    agents: agents.count ?? 0,
+    channels: real.length,
+    members: members.count ?? 0,
+    conversations: conversations.count ?? 0,
+    chatChannelId: chat?.id ?? null,
+  };
+}
+
+/**
+ * The checklist for the app shell: null when this person has none (they did
+ * not sign up this organization), or when it was finished or put away.
+ */
+export async function loadSetupChecklist(
+  supabase: SupabaseClient,
+  userId: string,
+  orgId?: string
+): Promise<SetupChecklist | null> {
+  const row = await loadOnboarding(supabase, userId, orgId);
+  if (!row || row.state.checklistClosedAt !== null) return null;
+  const facts = await loadChecklistFacts(supabase, row.orgId);
+  return {
+    orgId: row.orgId,
+    items: checklistItems(row.orgId, facts, row.state),
+    wizardOpen: !row.wizardDone,
+  };
 }

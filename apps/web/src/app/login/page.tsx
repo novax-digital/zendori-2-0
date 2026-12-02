@@ -20,8 +20,8 @@ export default async function LoginPage({
       title="Willkommen zurück."
       subtitle="Melde dich an, um deinen Posteingang, deine Agenten und Kanäle zu verwalten."
       footer={
-        // the self sign-up (Phase 16b) is offered once it is open (lib/legal.ts);
-        // until then the way in is the demo, as before
+        // the self sign-up (Phase 16b) is offered unless the operator closed it
+        // (SIGNUP_CLOSED, lib/legal.ts); then the way in is the demo
         signupOpen() ? (
           <>
             Noch kein Konto? <Link href="/register">Kostenlos registrieren</Link>

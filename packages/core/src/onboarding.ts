@@ -10,10 +10,14 @@ import type { MemberPermissions } from './permissions.js';
 //             and the agent gets an identity written from the home page
 //   team      invitations for colleagues
 //
+// After the wizard a checklist stays at the bottom right of the app (Phase 16d)
+// until everything on it is done or it is put away: first agent, first channel,
+// team invited, channel tried out.
+//
 // This module is the part the web app and the tests agree on: the stored state,
-// the order of the steps, and the rules for what a visitor may type. It is
-// client-safe (no node imports) — the wizard's browser code imports it through
-// the subpath `@zendori/core/onboarding`.
+// the order of the steps, the rules for what a visitor may type, and what
+// counts as done on the checklist. It is client-safe (no node imports) — the
+// browser code imports it through the subpath `@zendori/core/onboarding`.
 
 export const WIZARD_STEPS = ['agent', 'website', 'team', 'done'] as const;
 export type WizardStep = (typeof WIZARD_STEPS)[number];
@@ -34,6 +38,10 @@ export interface WizardState {
   promptRequestId: string | null;
   /** Invitations the wizard sent. */
   invited: number;
+  /** Checklist: "Kanal testen" was ticked by hand (ISO time); null = not. */
+  testedAt: string | null;
+  /** Checklist: put away or finished (ISO time) — it is not shown again. */
+  checklistClosedAt: string | null;
 }
 
 export const EMPTY_WIZARD: WizardState = {
@@ -44,6 +52,8 @@ export const EMPTY_WIZARD: WizardState = {
   sourceId: null,
   promptRequestId: null,
   invited: 0,
+  testedAt: null,
+  checklistClosedAt: null,
 };
 
 const wizardStateSchema = z.object({
@@ -54,6 +64,8 @@ const wizardStateSchema = z.object({
   sourceId: z.uuid().nullable().catch(null),
   promptRequestId: z.uuid().nullable().catch(null),
   invited: z.number().int().min(0).max(10_000).catch(0),
+  testedAt: z.string().min(1).max(40).nullable().catch(null),
+  checklistClosedAt: z.string().min(1).max(40).nullable().catch(null),
 });
 
 /**
@@ -312,5 +324,93 @@ export function knowledgeStatusOf(status: string | null | undefined): WizardStat
   if (status === 'indexed') return 'done';
   if (status === 'error') return 'failed';
   return status === 'pending' ? 'working' : 'none';
+}
+
+// --- the checklist that follows the wizard (Phase 16d) -----------------------------------
+
+export const CHECKLIST_KEYS = ['agent', 'channel', 'team', 'test'] as const;
+export type ChecklistKey = (typeof CHECKLIST_KEYS)[number];
+
+/** What the organization has, counted with the member's own session. */
+export interface ChecklistFacts {
+  agents: number;
+  /** Channels of any kind (old-style test channels left out). */
+  channels: number;
+  /** Members of the organization, the owner included. */
+  members: number;
+  /**
+   * Conversations of the organization, test conversations included. The first
+   * one shows that a channel works: a chat tried out in its "Test" tab, a mail
+   * to an intake address, a call.
+   */
+  conversations: number;
+  /** The first website chat — where "Kanal testen" leads; null = there is none. */
+  chatChannelId: string | null;
+}
+
+export interface ChecklistItem {
+  key: ChecklistKey;
+  done: boolean;
+  /** Where the item is done (open) or where its result lives (done). */
+  href: string;
+}
+
+export interface SetupChecklist {
+  orgId: string;
+  items: ChecklistItem[];
+  /** The wizard itself is not finished yet — the checklist offers the way back. */
+  wizardOpen: boolean;
+}
+
+/**
+ * The four items in their order. An agent and a channel are done when one
+ * exists, the team when somebody besides the owner is in it, and "Kanal testen"
+ * when a first conversation has come in, through whichever channel — or when
+ * the owner ticked it by hand, because a channel can also be tried out where
+ * Zendori sees nothing of it.
+ *
+ * The ticks follow what exists: nothing is stored for the first three, so they
+ * need no bookkeeping and cannot disagree with the app.
+ */
+export function checklistItems(
+  orgId: string,
+  facts: ChecklistFacts,
+  state: Pick<WizardState, 'testedAt'>
+): ChecklistItem[] {
+  const org = `org=${encodeURIComponent(orgId)}`;
+  const hasAgent = facts.agents > 0;
+  const hasChannel = facts.channels > 0;
+  const hasTeam = facts.members > 1;
+  const tested = state.testedAt !== null || facts.conversations > 0;
+  return [
+    {
+      key: 'agent',
+      done: hasAgent,
+      href: hasAgent ? `/settings/agents?${org}` : `/settings/agents?${org}&panel=new`,
+    },
+    {
+      key: 'channel',
+      done: hasChannel,
+      href: hasChannel ? `/settings/channels?${org}` : `/settings/channels?${org}&panel=new`,
+    },
+    {
+      key: 'team',
+      done: hasTeam,
+      href: hasTeam ? `/settings/members?${org}` : `/settings/members?${org}&panel=invite`,
+    },
+    {
+      key: 'test',
+      done: tested,
+      // the "Test" tab of the website chat; without one, the channels (a chat
+      // has to be created first, or the channel is tested elsewhere and ticked)
+      href: facts.chatChannelId
+        ? `/settings/channels/${facts.chatChannelId}?${org}&tab=test`
+        : `/settings/channels?${org}`,
+    },
+  ];
+}
+
+export function checklistComplete(items: Pick<ChecklistItem, 'done'>[]): boolean {
+  return items.length > 0 && items.every((item) => item.done);
 }
 

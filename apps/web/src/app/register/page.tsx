@@ -54,13 +54,13 @@ export default async function RegisterPage({
     );
   }
 
-  // closed until the data processing agreement can be linked (lib/legal.ts)
+  // the operator closed the sign-up (SIGNUP_CLOSED, lib/legal.ts)
   if (!signupOpen()) {
     return (
       <AuthSplit
         chip="Registrierung"
-        title="Bald kannst du dich hier selbst registrieren."
-        subtitle="Die Registrierung ist noch nicht freigeschaltet. Bis dahin richten wir dein Konto gern persönlich mit dir ein."
+        title="Die Registrierung ist gerade geschlossen."
+        subtitle="Im Moment kannst du dich hier nicht selbst registrieren. Wir richten dein Konto gern persönlich mit dir ein."
       >
         <div>
           <Button href="https://zendori.ai/demo" variant="primary">

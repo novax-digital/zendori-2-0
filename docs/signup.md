@@ -2,18 +2,23 @@
 
 Owner-Entscheidungen 2026-11-27: Kunden melden sich selbst an (Name, Unternehmen, E-Mail),
 bestätigen die Adresse über einen Link, legen dort ihr Passwort fest und arbeiten sofort — ohne
-Demo und ohne Freigabe durch den Betreiber. Pflicht-Häkchen für AGB, Auftragsverarbeitung und
-Datenschutz, mit gespeichertem Zeitpunkt. Solange nichts live ist, ist alles kostenlos (Tests mit
-Tageslimit); Zahlungsdaten sind fällig, sobald ein Kanal live gehen soll.
+Demo und ohne Freigabe durch den Betreiber. Pflicht-Häkchen für AGB und Datenschutz, mit
+gespeichertem Zeitpunkt. Solange nichts live ist, ist alles kostenlos (Tests mit Tageslimit);
+Zahlungsdaten sind fällig, sobald ein Kanal live gehen soll.
 
-Stand: **Migration 0051 ist seit dem 01.12.2026 eingespielt.** Die Registrierung ist geschlossen,
-bis `LEGAL_DPA_URL` gesetzt ist; offen ist außerdem der Worker-Deploy (siehe „Ausrollen“).
+**Owner-Entscheidung 2026-12-02:** Die Auftragsverarbeitung gehört nicht in die Anmeldung — dort
+reichen AGB und Datenschutzerklärung. Der AVV ist ein eigenes Dokument
+(`docs/legal/AVV_Zendori.pdf`). Damit ist die Registrierung **offen**, sobald dieser Stand
+ausgeliefert ist; die frühere Regel „geschlossen, bis `LEGAL_DPA_URL` gesetzt ist“ gibt es nicht
+mehr.
+
+Stand: **Migration 0051 ist seit dem 01.12.2026 eingespielt.**
 
 ## Der Ablauf
 
 1. **`/register`** — Name, Unternehmen, E-Mail und das Pflicht-Häkchen („Ich akzeptiere die AGB
-   und die Vereinbarung zur Auftragsverarbeitung und habe die Datenschutzerklärung zur Kenntnis
-   genommen.“, jedes Dokument als Link in neuem Tab). Die Anmeldeseite verlinkt dorthin.
+   und habe die Datenschutzerklärung zur Kenntnis genommen.“, beide Dokumente als Link in neuem
+   Tab). Die Anmeldeseite verlinkt dorthin.
 2. **E-Mail** „Willkommen bei Zendori – bitte bestätige deine E-Mail-Adresse“ mit einem Link, der
    48 Stunden gilt. Die Seite sagt nur „Schau in dein Postfach“.
 3. **`/register/bestaetigen`** — Passwort wählen (mindestens 8 Zeichen, zweimal). Erst das
@@ -41,19 +46,18 @@ Postfach“, bekommt aber eine andere Mail: „Du hast schon ein Zendori-Konto�
 Anmeldung und einem Link zum Passwort-Zurücksetzen. So verrät das Formular nicht, ob eine Adresse
 Kunde ist.
 
-## Die Registrierung öffnen
+## Offen oder geschlossen
 
-Die Registrierung ist **geschlossen, bis der Link zur Auftragsverarbeitung gesetzt ist**
-(`LEGAL_DPA_URL`). Bis dahin zeigt `/register` „Die Registrierung ist noch nicht freigeschaltet“
-mit dem Weg zur Demo, und die Anmeldeseite zeigt weiter „Demo-Anruf anfordern“. Grund: Das
-Häkchen soll AGB **und** Auftragsverarbeitung abdecken, und die Vereinbarung ist noch nicht
-veröffentlicht (im Repo liegt nur die Vorlage `docs/legal/avv-vorlage.md`).
+Die Registrierung ist **offen**. Schließen lässt sie sich mit `SIGNUP_CLOSED=1` — gedacht als
+Bremse für den Tag, an dem das öffentliche Formular missbraucht wird. Dann zeigt `/register` „Die
+Registrierung ist gerade geschlossen“ mit dem Weg zur Demo, nichts lässt sich absenden, und die
+Anmeldeseite zeigt „Demo-Anruf anfordern“ statt „Kostenlos registrieren“.
 
 | Variable (Web, Vercel) | Bedeutung | Ohne Angabe |
 | --- | --- | --- |
-| `LEGAL_DPA_URL` | Link zur Vereinbarung zur Auftragsverarbeitung (https) | Registrierung geschlossen |
 | `LEGAL_TERMS_URL` | Link zu den AGB | `https://zendori.ai/agb` |
 | `LEGAL_PRIVACY_URL` | Link zur Datenschutzerklärung | `https://zendori.ai/datenschutzerklaerung` |
+| `SIGNUP_CLOSED` | `1` schließt die Registrierung | offen |
 
 Eine geänderte Variable gilt in Vercel erst nach einem neuen Deployment. Genau diese Links und
 ihre Beschriftung werden mit jeder Anmeldung gespeichert — als das, was akzeptiert wurde.
@@ -181,20 +185,20 @@ ab, dass die Seite neu gerendert wird (CLAUDE.md §12).
    Ledger-Zeile, `notify pgrst`). Der bis dahin laufende Code kannte nichts davon; die einzige
    sichtbare Wirkung vor dem Deploy wäre die Sperre für Kunden mit Stripe-Abrechnung ohne
    Zahlungsart gewesen — davon gab es keinen.
-2. **Web deployen** (Push). Die Registrierung bleibt geschlossen, bis `LEGAL_DPA_URL` gesetzt ist.
-3. **Worker deployen** (Tag des Pushs): Tageslimit, Aufräumen alter Anmeldungen, und der Monatslauf
-   rechnet feste Gebühren erst ab dem ersten Live-Kanal.
-4. **Vereinbarung zur Auftragsverarbeitung veröffentlichen**, `LEGAL_DPA_URL` in Vercel setzen,
-   neu deployen. Ab dann ist die Registrierung offen.
+2. **Worker deployen** (Tag des Pushs): Tageslimit, Aufräumen alter Anmeldungen, der Monatslauf
+   rechnet feste Gebühren erst ab dem ersten Live-Kanal — und die Identität aus der Website für den
+   Einrichtungs-Assistenten (docs/onboarding-wizard.md). **Am besten vor dem Web-Deploy**, denn:
+3. **Web deployen** (Push). Seit der Entscheidung vom 02.12.2026 ist die Registrierung damit für
+   jeden offen.
 
 ## Testanleitung
 
-Voraussetzung: Schritte 1–4 aus „Ausrollen“. Nimm eine E-Mail-Adresse, die noch kein
+Voraussetzung: Schritte 1–3 aus „Ausrollen“. Nimm eine E-Mail-Adresse, die noch kein
 Zendori-Konto hat.
 
 1. `…/login` öffnen. **Erwartet:** unten „Noch kein Konto? Kostenlos registrieren“.
 2. Auf „Kostenlos registrieren“ klicken. **Erwartet:** Formular mit Name, Unternehmen, E-Mail und
-   dem Häkchen; die drei Dokumente öffnen sich als Links in neuem Tab.
+   dem Häkchen; AGB und Datenschutzerklärung öffnen sich als Links in neuem Tab.
 3. Ohne Häkchen absenden. **Erwartet:** Der Browser verlangt das Häkchen.
 4. Ausfüllen, Häkchen setzen, absenden. **Erwartet:** „Schau in dein Postfach.“
 5. Postfach öffnen. **Erwartet:** Mail „Willkommen bei Zendori – bitte bestätige deine
@@ -258,7 +262,11 @@ Zendori-Konto hat.
   wird zurückgenommen), Erfolg mit allen angelegten Zeilen, zweite Anmeldung mit bestehendem Konto,
   Obergrenze je Adresse, Mail-Ausfall, Paket-Schalter, zweite Organisation mit gleichem Namen und
   Paket, Kanal als Entwurf, Reiter „Test“, Abrechnungsseite, Admin-Kundenseite, geschlossene
-  Registrierung ohne `LEGAL_DPA_URL`.
+  Registrierung (`SIGNUP_CLOSED=1`).
+- **Nach der Entscheidung vom 02.12.2026** derselbe Lauf noch einmal in beiden Modi (je 75
+  Prüfungen): Das Häkchen nennt nur AGB und Datenschutzerklärung, gespeichert werden genau diese
+  beiden Dokumente, die Admin-Kundenseite zeigt sie. Mit `SIGNUP_CLOSED=1` ist die Registrierung
+  zu; eine noch gesetzte `LEGAL_DPA_URL` ändert nichts.
 - **Tageslimit** in der Chat-Schnittstelle (Nachricht 50 geht an die KI, Nachricht 51 nicht, der
   Hinweis erscheint einmal, echte Besucher werden nie gezählt) und im Worker.
 - Tests: `packages/core/test/signup.test.ts`, `test-phase.test.ts`, Block „Self sign-up (0051)“ in
@@ -276,7 +284,9 @@ Zendori-Konto hat.
 
 ## Offen
 
-- **Auftragsverarbeitung:** Text veröffentlichen und `LEGAL_DPA_URL` setzen (Aufgabe des Owners).
+- **Auftragsverarbeitung:** Der AVV liegt als `docs/legal/AVV_Zendori.pdf` vor und ist nicht Teil
+  der Anmeldung. Wie er mit Kunden geschlossen wird (unterzeichnet auf Anfrage, oder als Verweis in
+  den AGB — § 10 der AGB sagt heute nur, dass die Parteien einen schließen), entscheidet der Owner.
 - **Stripe-Modus:** Eine Zahlungsart in einem der beiden Modi (Test oder Live) öffnet die Sperre.
   Im Betrieb gibt es nur Live-Zeilen; Test-Zeilen entstehen nur, wenn die Web-App mit einem
   Test-Schlüssel gegen diese Datenbank läuft.
